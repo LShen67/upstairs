@@ -19,7 +19,7 @@ const shot = (name) => { mkdirSync('shots', { recursive: true }); return phone('
 const PORT = 4567;
 const driver = spawn('safaridriver', ['-p', String(PORT)], { stdio: 'inherit' });
 async function ask(method, path, body) {
-  const r = await fetch(`http://127.0.0.1:${PORT}${path}`, { method, body: body ? JSON.stringify(body) : undefined, headers: { 'Content-Type': 'application/json' } });
+  const r = await fetch(`http://127.0.0.1:${PORT}${path}`, { method, body: body ? JSON.stringify(body) : undefined, headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(path === '/session' ? 90000 : 30000) });
   const { value } = await r.json();
   if (value && value.error) throw new Error(`${value.error}: ${value.message}`);
   return value;
@@ -31,7 +31,8 @@ let session = null;
 try {
   await wait(1500);
   // The very first start of Safari takes longer than the driver waits, so it is started before, and asked more than once.
-  await phone('launch', process.env.IPHONE, 'com.apple.mobilesafari');
+  await phone('spawn', process.env.IPHONE, 'defaults', 'write', 'com.apple.mobilesafari', 'com.apple.TipKit.HideAllTips', '-bool', 'YES');
+  await phone('launch', process.env.IPHONE, 'com.apple.mobilesafari', '-com.apple.TipKit.HideAllTips', '1');
   await wait(20000);
   await shot('0-safari');
   const wanted = { capabilities: { alwaysMatch: { browserName: 'safari', platformName: 'iOS', 'safari:useSimulator': true, 'safari:deviceUDID': process.env.IPHONE } } };
@@ -83,16 +84,16 @@ try {
   // Safari's own tips lie on top at first. One tap beside them closes them; then the corner of the room that they do not cover.
   const tap = async (css, dx, dy) => {
     const e = await ask('POST', `${session}/element`, { using: 'css selector', value: css });
-    await ask('POST', `${session}/actions`, { actions: [{ type: 'pointer', id: 'finger', parameters: { pointerType: 'touch' }, actions: [{ type: 'pointerMove', duration: 0, origin: e, x: dx, y: dy }, { type: 'pointerDown', button: 0 }, { type: 'pointerUp', button: 0 }] }] });
+    await ask('POST', `${session}/actions`, { actions: [{ type: 'pointer', id: 'finger', parameters: { pointerType: 'touch' }, actions: [{ type: 'pointerMove', duration: 0, origin: e, x: dx, y: dy }, { type: 'pointerDown', button: 0 }, { type: 'pause', duration: 60 }, { type: 'pointerUp', button: 0 }] }] });
   };
   const started = async () => (await run('return document.body.dataset.page;')) === 'listener';
-  for (const way of [() => tap('h1', 0, 0), () => tap('#be-listener', -90, -60), () => click('#be-listener'), () => tap('#be-listener', -90, -60)]) {
+  for (const way of [() => tap('h1', 0, 0), () => click('#be-listener'), () => tap('#be-listener', -90, -60)]) {
     if (await started()) break;
     await way().catch((err) => console.log('tap:', err.message.slice(0, 160)));
-    await wait(1500);
+    await wait(2500);
+    console.log('seen in the page:', JSON.stringify(await run('return seen;')));
   }
   await shot('1b-tapped');
-  console.log('seen in the page:', JSON.stringify(await run('return seen;')));
   check('a tap on the room starts it', await started());
   if (!(await started())) {                // go on without a finger, to see at least the connection
     await run('document.getElementById("be-listener").click(); return 1;');
