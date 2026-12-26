@@ -188,7 +188,8 @@ async function beListener() {
     live.play().then(() => { playing = true; $('again').hidden = true; }).catch(() => { playing = false; $('again').hidden = false; });
   }
   live.addEventListener('pause', () => { if (live.srcObject) { playing = false; setTimeout(play, 300); } });
-  $('again').addEventListener('click', play);
+  // This tap has to allow all of them, or the alarm would stay silent when it is needed.
+  $('again').addEventListener('click', () => { for (const a of [bell, ding]) if (a.paused) a.play().catch(() => {}); play(); });
 
   const link = new Listener({
     sound(stream) {
@@ -232,11 +233,13 @@ async function beListener() {
     if (!ever) {
       if (beat && sound && playing) { ever = true; ok = now; $('l-invite').replaceChildren(); remember('If you hear a whistle, the two phones are too close together.', 1); } else {
         const long = now - begun > 15000;
-        say('l-word', 'Looking for it');
-        say('l-more', !line.up() && now - begun > 4000 ? 'No internet. The phones need it to find each other.'
+        const blocked = now - beat < 2000 && !playing;                           // the bedroom is there, but this phone wants another tap
+        say('l-word', blocked ? 'Found it' : 'Looking for it');
+        say('l-more', blocked ? 'One more tap, and you hear the bedroom.' : !line.up() && now - begun > 4000 ? 'No internet. The phones need it to find each other.'
           : link.failed ? 'The phones found each other, but the Wi-Fi keeps them apart. Put both on the same Wi-Fi, and not on a guest network.'
             : long ? 'Is this page open on the bedroom phone too, and did you tap the bedroom there?' : 'Open this page on the bedroom phone as well.');
-        link.again();
+        if (blocked) $('l-invite').replaceChildren();
+        else link.again();
         return;
       }
     }

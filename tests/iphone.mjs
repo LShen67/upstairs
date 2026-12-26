@@ -87,16 +87,17 @@ try {
     await ask('POST', `${session}/actions`, { actions: [{ type: 'pointer', id: 'finger', parameters: { pointerType: 'touch' }, actions: [{ type: 'pointerMove', duration: 0, origin: e, x: dx, y: dy }, { type: 'pointerDown', button: 0 }, { type: 'pause', duration: 60 }, { type: 'pointerUp', button: 0 }] }] });
   };
   const started = async () => (await run('return document.body.dataset.page;')) === 'listener';
-  for (const way of [() => tap('h1', 0, 0), () => click('#be-listener'), () => tap('#be-listener', -90, -60)]) {
-    if (await started()) break;
-    await way().catch((err) => console.log('tap:', err.message.slice(0, 160)));
-    await wait(2500);
-    console.log('seen in the page:', JSON.stringify(await run('return seen;')));
-  }
-  await shot('1b-tapped');
-  check('a tap on the room starts it', await started());
-  if (!(await started())) {                // go on without a finger, to see at least the connection
-    await run('document.getElementById("be-listener").click(); return 1;');
+  // First without a finger: the page has to work whatever the pretend finger does.
+  await run('document.getElementById("be-listener").click(); return 1;');
+  check('the page starts and answers', await started());
+  const found = await until('l-word', /Quiet|Found it/, 20000);
+  check('it finds the bedroom phone and connects', found, `${await words('l-word')} / ${await words('l-more')} after ${found} ms`);
+  await shot('1b-found');
+  if (/Found it/.test(await words('l-word'))) {
+    // Safari plays only after a touch or a key. The Enter key of a keyboard is the surest one here.
+    console.log('seen in the page: Safari wants a tap before it plays, as it should');
+    const e = await ask('POST', `${session}/element`, { using: 'css selector', value: '#again' });
+    await ask('POST', `${session}/element/${Object.values(e)[0]}/value`, { text: '\uE007' }).catch((err) => console.log('tap:', err.message.slice(0, 160)));
     await wait(1500);
     console.log('seen in the page:', JSON.stringify(await run('return seen;')));
   }

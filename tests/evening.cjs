@@ -244,6 +244,27 @@ else (async () => {
       return [up, down];
     },
 
+    async blocked(w, s) {
+      const up = await phone(w, s, { room: true });
+      await up.goto(w.base);
+      await up.click('#be-bedroom');
+      const down = await phone(w, s);
+      await down.goto(`${up.url()}&room=listener`);
+      await down.evaluate(() => {          // like an iPhone: each player has to be started by a tap once, or it never plays
+        const play = HTMLMediaElement.prototype.play; const may = new WeakSet(); let tap = false;
+        addEventListener('pointerdown', () => { tap = true; setTimeout(() => { tap = false; }, 300); }, true);
+        HTMLMediaElement.prototype.play = function () { if (tap) may.add(this); return may.has(this) ? play.call(this) : Promise.reject(new DOMException('no', 'NotAllowedError')); };
+        document.getElementById('be-listener').click();
+      });
+      check(s, 'when the browser wants another tap, it says so', !!(await down.is('l-word', /Found it/, 12000)) && await down.isVisible('#again'), await down.words('l-more'));
+      await down.shot('11-blocked');
+      await down.click('#again');
+      check(s, 'and then it plays', !!(await down.is('l-word', /Quiet/, 5000)) && await down.isHidden('#again'));
+      await up.close();
+      check(s, 'and the alarm may sound as well', !!(await down.is('l-word', /Can.t hear it/, 16000)) && await down.ringing(1000));
+      return [down];
+    },
+
     async offline(w, s) {
       w.post.on(false);
       const down = await phone(w, s);
