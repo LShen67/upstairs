@@ -75,10 +75,25 @@ try {
   await wait(1500);
   check('the page opens in Safari on the iPhone', /outlined/.test(await words('ask')), await words('ask'));
   await shot('1-start');
-  await run(`globalThis.RELAYS = ['ws://localhost:${w.port}/a']; const R = RTCPeerConnection; window.pcs = []; window.RTCPeerConnection = class extends R { constructor(c) { super(c); window.pcs.push(this); } }; const A = Audio; window.audios = []; window.Audio = class extends A { constructor(...a) { super(...a); window.audios.push(this); } }; return 1;`);
-  // The first tap may only close one of Safari's own tips that lies on top.
-  for (let i = 0; i < 5 && (await run('return document.body.dataset.page;')) !== 'listener'; i += 1) { await click('#be-listener'); await wait(1500); }
-  check('a tap on the room starts it', (await run('return document.body.dataset.page;')) === 'listener');
+  await run(`globalThis.RELAYS = ['ws://localhost:${w.port}/a']; window.seen = [];
+    addEventListener('error', (e) => seen.push('error: ' + e.message)); addEventListener('unhandledrejection', (e) => seen.push('error: ' + (e.reason && (e.reason.stack || e.reason.message) || e.reason)));
+    addEventListener('click', (e) => seen.push('tap on ' + (e.target.closest('[id]') || e.target).id), true);
+    const R = RTCPeerConnection; window.pcs = []; window.RTCPeerConnection = function (c) { const p = new R(c); window.pcs.push(p); return p; };
+    const A = Audio; window.audios = []; window.Audio = function () { const a = new A(); window.audios.push(a); return a; }; return 1;`);
+  // Safari's own tips lie on top at first. One tap beside them closes them; then the corner of the room that they do not cover.
+  const tap = async (css, dx, dy) => {
+    const e = await ask('POST', `${session}/element`, { using: 'css selector', value: css });
+    await ask('POST', `${session}/actions`, { actions: [{ type: 'pointer', id: 'finger', parameters: { pointerType: 'touch' }, actions: [{ type: 'pointerMove', duration: 0, origin: e, x: dx, y: dy }, { type: 'pointerDown', button: 0 }, { type: 'pause', duration: 60 }, { type: 'pointerUp', button: 0 }] }] });
+  };
+  const started = async () => (await run('return document.body.dataset.page;')) === 'listener';
+  for (const way of [() => tap('h1', 0, 0), () => tap('#be-listener', -90, -60), () => click('#be-listener'), () => tap('#be-listener', -90, -60)]) {
+    if (await started()) break;
+    await way().catch((err) => console.log('tap:', err.message.slice(0, 160)));
+    await wait(1500);
+  }
+  await shot('1b-tapped');
+  console.log('seen in the page:', JSON.stringify(await run('return seen;')));
+  if (!(await started())) throw new Error('no tap on the room arrives');
   check('it hears the bedroom', await until('l-word', /Quiet/, 20000), `${await words('l-word')} / ${await words('l-more')}`);
   const energy = () => run('let e = 0, n = 0; for (const p of window.pcs) (await p.getStats()).forEach((s) => { if (s.type === "inbound-rtp") { e = s.totalAudioEnergy || 0; n = s.packetsReceived; } }); return [e, n];');
   const a = await energy();
