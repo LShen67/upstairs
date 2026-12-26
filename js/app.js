@@ -278,7 +278,7 @@ async function beListener() {
     const words = [
       weak && `The bedroom phone is at ${Math.round(last.battery.at * 100)}%. Plug it in.`,
       last.hidden && !c.late && 'The page on the bedroom phone is not on its screen, and may stop. Open it there.',
-      now < noteUntil && note,
+      !c.lost && now < noteUntil && note,
       !mayStay && SLEEPS,
     ].filter(Boolean).join('\n');
     $('l-note').hidden = !words;
