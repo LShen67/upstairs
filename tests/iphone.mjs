@@ -83,7 +83,7 @@ try {
   // Safari's own tips lie on top at first. One tap beside them closes them; then the corner of the room that they do not cover.
   const tap = async (css, dx, dy) => {
     const e = await ask('POST', `${session}/element`, { using: 'css selector', value: css });
-    await ask('POST', `${session}/actions`, { actions: [{ type: 'pointer', id: 'finger', parameters: { pointerType: 'touch' }, actions: [{ type: 'pointerMove', duration: 0, origin: e, x: dx, y: dy }, { type: 'pointerDown', button: 0 }, { type: 'pause', duration: 60 }, { type: 'pointerUp', button: 0 }] }] });
+    await ask('POST', `${session}/actions`, { actions: [{ type: 'pointer', id: 'finger', parameters: { pointerType: 'touch' }, actions: [{ type: 'pointerMove', duration: 0, origin: e, x: dx, y: dy }, { type: 'pointerDown', button: 0 }, { type: 'pointerUp', button: 0 }] }] });
   };
   const started = async () => (await run('return document.body.dataset.page;')) === 'listener';
   for (const way of [() => tap('h1', 0, 0), () => tap('#be-listener', -90, -60), () => click('#be-listener'), () => tap('#be-listener', -90, -60)]) {
@@ -93,7 +93,12 @@ try {
   }
   await shot('1b-tapped');
   console.log('seen in the page:', JSON.stringify(await run('return seen;')));
-  if (!(await started())) throw new Error('no tap on the room arrives');
+  check('a tap on the room starts it', await started());
+  if (!(await started())) {                // go on without a finger, to see at least the connection
+    await run('document.getElementById("be-listener").click(); return 1;');
+    await wait(1500);
+    console.log('seen in the page:', JSON.stringify(await run('return seen;')));
+  }
   check('it hears the bedroom', await until('l-word', /Quiet/, 20000), `${await words('l-word')} / ${await words('l-more')}`);
   const energy = () => run('let e = 0, n = 0; for (const p of window.pcs) (await p.getStats()).forEach((s) => { if (s.type === "inbound-rtp") { e = s.totalAudioEnergy || 0; n = s.packetsReceived; } }); return [e, n];');
   const a = await energy();
