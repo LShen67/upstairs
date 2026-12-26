@@ -1,0 +1,12 @@
+{
+  "name": "baby-monitor",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "qr": "^0.7.2",
+    "ws": "^8.23.4"
+  }
+}

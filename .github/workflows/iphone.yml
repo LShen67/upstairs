@@ -1,0 +1,30 @@
+# Listens with Safari on a simulated iPhone, while a browser on the same Mac plays the bedroom. Only when asked for.
+name: Try it on an iPhone
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  iphone:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund && npm install --no-save --no-audit --no-fund playwright && npx playwright install chromium-headless-shell > /dev/null
+      - name: Start the iPhone
+        run: |
+          ID=$(xcrun simctl list devices available -j | node -e 'const d=JSON.parse(require("fs").readFileSync(0)).devices;const all=Object.keys(d).filter(k=>/iOS/.test(k)).sort((a,b)=>a.localeCompare(b,undefined,{numeric:true})).flatMap(k=>d[k].map(x=>({...x,os:k})));const p=all.filter(x=>/^iPhone \d+( Pro)?$/.test(x.name)).pop()||all.filter(x=>/iPhone/.test(x.name)).pop();console.error(p.name,p.os);console.log(p.udid)')
+          echo "IPHONE=$ID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$ID"
+          timeout 240 xcrun simctl bootstatus "$ID" | tail -1
+          sudo safaridriver --enable || true
+      - name: Listen
+        run: SHOTS=shots node tests/iphone.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots
+          path: shots
+          retention-days: 3

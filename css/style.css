@@ -1,0 +1,65 @@
+@font-face { font-family: Atkinson; src: url(../fonts/atkinson.woff2) format("woff2"); font-weight: 200 800; }
+:root {
+  color-scheme: dark;
+  --ground: #101536; --ink: #fbf3df; --soft: #aab2dc; --line: #2c3468;
+  --cream: #fbf3df; --lamp: #ffb52e; --dark: #181103;
+}
+* { box-sizing: border-box; min-width: 0; }
+html { -webkit-text-size-adjust: 100%; height: 100%; }
+body { margin: 0; min-height: 100%; background: var(--ground); color: var(--ink); font: 450 18px/1.4 Atkinson, system-ui, sans-serif; overflow-x: hidden; transition: background-color .4s, color .4s; -webkit-tap-highlight-color: transparent; }
+h1, h2, p, ul { margin: 0; padding: 0; }
+[hidden] { display: none !important; }
+button { font: inherit; color: inherit; cursor: pointer; }
+:focus-visible { outline: 4px solid var(--lamp); outline-offset: 3px; }
+main { display: none; min-height: 100dvh; padding: max(22px, env(safe-area-inset-top)) max(22px, env(safe-area-inset-right)) max(22px, env(safe-area-inset-bottom)) max(22px, env(safe-area-inset-left)); max-width: 620px; margin: 0 auto; }
+body[data-page=start] #start, body[data-page=bedroom] #bedroom, body[data-page=listener] #listener { display: flex; flex-direction: column; }
+
+/* the house: the room you tap is the room this phone is in */
+h1 { font-size: 24px; font-weight: 750; }
+#ask { font-size: clamp(32px, 9.5vw, 46px); font-weight: 780; line-height: 1.08; letter-spacing: -.02em; margin: 4px 0 18px; }
+#house { flex: 1; display: grid; grid-template-rows: auto minmax(150px, 1fr) minmax(150px, 1fr); max-height: 600px; }
+#roof { width: 100%; height: clamp(44px, 12vw, 80px); display: block; fill: #3b4585; }
+.room { border: 0; display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-end; gap: 12px; padding: 20px; margin: 0 14px; text-align: left; }
+.room svg { width: 84px; fill: none; stroke: currentColor; stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
+.room b { display: block; font-size: clamp(25px, 7vw, 34px); font-weight: 780; line-height: 1.1; letter-spacing: -.015em; }
+.room small { font-size: 18px; }
+.up { background: #232b63; color: var(--cream); }
+.down { background: var(--lamp); color: var(--dark); border-radius: 0 0 14px 14px; }
+.up.last, .down.last { outline: 4px solid var(--cream); outline-offset: -10px; }
+#problem { margin-top: 16px; padding: 14px 16px; background: var(--cream); color: var(--dark); border-radius: 12px; }
+
+.where { color: var(--soft); font-weight: 600; }
+h2 { font-size: clamp(54px, 18vw, 104px); font-weight: 800; line-height: .98; letter-spacing: -.035em; margin: 2px 0 8px; overflow-wrap: break-word; }
+#b-more, #l-more { font-size: 21px; min-height: 1.4em; }
+.meter { height: 26px; border-radius: 13px; background: var(--line); overflow: hidden; margin: 20px 0; flex: none; }
+.meter i { display: block; height: 100%; width: 100%; background: var(--lamp); border-radius: 13px; transform: translateX(-100%); transition: transform .2s linear; }
+.tips { list-style: none; display: grid; gap: 10px; margin: 4px 0 24px; }
+.tips li { padding-left: 18px; position: relative; }
+.tips li::before { content: ""; position: absolute; left: 0; top: .5em; width: 8px; height: 8px; border-radius: 50%; background: var(--lamp); }
+.invite { margin: 4px 0 22px; }
+.invite:empty { display: none; }
+.how { font-weight: 650; margin-bottom: 12px; }
+.qr { background: #fff; border-radius: 14px; padding: 6px; width: min(100%, 250px); aspect-ratio: 1; }
+.qr svg { width: 100%; height: 100%; display: block; }
+main button:not(.room) { min-height: 54px; padding: 10px 22px; border: 2px solid currentColor; border-radius: 27px; background: none; font-weight: 650; }
+.send { margin-top: 14px; }
+main .stop { margin-top: auto; width: 100%; }
+#l-note { white-space: pre-line; padding: 14px 18px; background: var(--line); border-radius: 14px; margin: 4px 0 18px; }
+#hush, #again { width: 100%; font-size: 24px; min-height: 84px !important; border-radius: 42px !important; background: var(--cream) !important; color: var(--dark); border-color: var(--cream) !important; margin-bottom: 18px; }
+#trace { margin: 6px 0 24px; }
+#bars { width: 100%; height: 110px; display: block; fill: currentColor; }
+#trace p { display: flex; justify-content: space-between; font-size: 15px; color: var(--soft); border-top: 2px solid var(--line); padding-top: 4px; }
+
+/* noise: the whole screen is a lamp you see from the sofa. lost: red */
+body[data-state=noise] { background: var(--lamp); color: var(--dark); --soft: #5b4100; --line: #d99200; }
+body[data-state=noise] .meter i { background: var(--dark); }
+body[data-state=lost] { background: #c21f2c; color: #fff; --soft: #ffdcdc; --line: #8f0f1a; }
+body[data-state=lost] .meter { display: none; }
+
+/* after a while: almost dark, but on. A page only works while its screen is on. */
+#shade { position: fixed; inset: 0; background: #000; color: #8089bd; padding: max(40px, env(safe-area-inset-top)) 28px 40px; display: flex; flex-direction: column; justify-content: center; gap: 6px; }
+#shade-word { font-size: 46px; font-weight: 750; line-height: 1.05; letter-spacing: -.02em; }
+#shade .meter { background: #14183a; height: 10px; width: 60%; }
+#shade .meter i { background: #5a649f; }
+@media (min-height: 760px) { #bars { height: 140px; } }
+@media (prefers-reduced-motion: reduce) { body, .meter i { transition: none; } }

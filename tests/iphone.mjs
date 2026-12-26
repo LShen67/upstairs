@@ -1,0 +1,108 @@
+// Safari on a simulated iPhone listens to a bedroom that is played by Chromium on the same Mac.
+// Needs a Mac with Xcode, a booted iPhone (IPHONE=<its id>) and Playwright. See .github/workflows/iphone.yml
+import { execFileSync, spawn } from 'node:child_process';
+import { mkdirSync } from 'node:fs';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const { world, wait } = require('./evening.cjs');
+const { chromium } = require('playwright');
+let failed = 0;
+const check = (name, ok, more) => {
+  if (!ok) failed += 1;
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${more === undefined || more === '' ? '' : `   [${more}]`}`);
+};
+const shot = (name) => {
+  mkdirSync('shots', { recursive: true });
+  try { execFileSync('xcrun', ['simctl', 'io', process.env.IPHONE, 'screenshot', `shots/${name}.png`], { stdio: 'ignore', timeout: 20000 }); } catch { /* only a picture */ }
+};
+
+const PORT = 4567;
+const driver = spawn('safaridriver', ['-p', String(PORT)], { stdio: 'inherit' });
+async function ask(method, path, body) {
+  const r = await fetch(`http://127.0.0.1:${PORT}${path}`, { method, body: body ? JSON.stringify(body) : undefined, headers: { 'Content-Type': 'application/json' } });
+  const { value } = await r.json();
+  if (value && value.error) throw new Error(`${value.error}: ${value.message}`);
+  return value;
+}
+
+const w = await world();
+const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] });
+let session = null;
+try {
+  await wait(1500);
+  const made = await ask('POST', '/session', { capabilities: { alwaysMatch: { browserName: 'safari', platformName: 'iOS', 'safari:useSimulator': true, 'safari:deviceUDID': process.env.IPHONE } } });
+  session = `/session/${made.sessionId}`;
+  console.log('Safari', made.capabilities.browserVersion, made.capabilities['safari:deviceName'] || '', made.capabilities['safari:platformVersion'] || '');
+  const run = (script, ...args) => ask('POST', `${session}/execute/async`, { script: `const done = arguments[arguments.length - 1]; (async () => { ${script} })().then(done, (e) => done('ERROR ' + e.message));`, args });
+  const words = (id) => run('return document.getElementById(arguments_0).innerText.replace(/\\s+/g, " ").trim();'.replace('arguments_0', JSON.stringify(id)));
+  const until = async (id, pattern, ms) => { const t = Date.now(); while (Date.now() - t < ms) { if (pattern.test(await words(id))) return Date.now() - t || 1; await wait(200); } return 0; };
+  const click = async (css) => { const e = await ask('POST', `${session}/element`, { using: 'css selector', value: css }); await ask('POST', `${session}/element/${Object.values(e)[0]}/click`, {}); };
+
+  // the bedroom: Chromium with a room I can fill with crying
+  const context = await browser.newContext({ permissions: ['microphone'] });
+  const up = await context.newPage();
+  await up.addInitScript((port) => {
+    globalThis.RELAYS = [`ws://localhost:${port}/a`];
+    let c; let voice;
+    navigator.mediaDevices.getUserMedia = async () => {
+      c = new AudioContext(); await c.resume();
+      const out = c.createMediaStreamDestination();
+      const b = c.createBuffer(1, c.sampleRate * 2, c.sampleRate); b.getChannelData(0).forEach((_, i, d) => { d[i] = (Math.random() * 2 - 1) * 0.002; });
+      const n = c.createBufferSource(); n.buffer = b; n.loop = true; n.connect(out); n.start();
+      const o = c.createOscillator(); o.type = 'sawtooth'; o.frequency.value = 450; voice = c.createGain(); voice.gain.value = 0; o.connect(voice).connect(out); o.start();
+      return out.stream;
+    };
+    window.cry = (yes) => { voice.gain.cancelScheduledValues(0); voice.gain.setValueAtTime(0, c.currentTime); if (yes) for (let t = 0; t < 60; t += 1.6) { voice.gain.setValueAtTime(0.3, c.currentTime + t); voice.gain.setValueAtTime(0, c.currentTime + t + 1.1); } };
+  }, w.port);
+  await up.goto(`http://localhost:${w.port}/`);
+  await up.click('#be-bedroom');
+  await up.waitForSelector('#b-invite .qr svg');
+
+  // The page reads the address of the relay only when a room is tapped, so there is time to give it the one of the test.
+  await ask('POST', `${session}/url`, { url: `${up.url()}&room=listener` });
+  await wait(1500);
+  check('the page opens in Safari on the iPhone', /outlined/.test(await words('ask')), await words('ask'));
+  shot('1-start');
+  await run(`globalThis.RELAYS = ['ws://localhost:${w.port}/a']; const R = RTCPeerConnection; window.pcs = []; window.RTCPeerConnection = class extends R { constructor(c) { super(c); window.pcs.push(this); } }; const A = Audio; window.audios = []; window.Audio = class extends A { constructor(...a) { super(...a); window.audios.push(this); } }; return 1;`);
+  await click('#be-listener');
+  check('it hears the bedroom', await until('l-word', /Quiet/, 20000), `${await words('l-word')} / ${await words('l-more')}`);
+  const energy = () => run('let e = 0, n = 0; for (const p of window.pcs) (await p.getStats()).forEach((s) => { if (s.type === "inbound-rtp") { e = s.totalAudioEnergy || 0; n = s.packetsReceived; } }); return [e, n];');
+  const a = await energy();
+  await wait(3000);
+  const b = await energy();
+  check('sound arrives all the time', b[1] - a[1] > 80, `${b[1] - a[1]} packets in about 3 seconds`);
+  check('and Safari plays it', await run('return !window.audios[0].paused && !window.audios[0].muted && window.audios[0].currentTime > 1;'), String(await run('return window.audios[0].currentTime;')));
+  check('the screen may stay on', !/switch its screen off/.test(await words('l-note')), await words('l-note'));
+  check('the silent switch is overruled', (await run('return navigator.audioSession ? navigator.audioSession.type : "none";')) === 'playback');
+  shot('2-quiet');
+  await up.evaluate(() => window.cry(true));
+  check('crying is noise', await until('l-word', /Noise/, 8000));
+  await wait(2500);
+  const c = await energy();
+  check('and it is loud', c[0] > b[0] * 3, `${b[0]} -> ${c[0]}`);
+  shot('3-noise');
+  await up.evaluate(() => window.cry(false));
+  check('quiet again', await until('l-word', /Quiet/, 10000));
+  const link = up.url();
+  const t = Date.now();
+  await up.goto('about:blank');
+  check('the bedroom phone is gone: alarm', await until('l-word', /Can.t hear it/, 16000), `after ${((Date.now() - t) / 1000).toFixed(1)} s`);
+  check('and the iPhone sounds it', await run('return !window.audios[1].paused && window.audios[1].duration > 1.5;'));
+  shot('4-lost');
+  await up.goto(link);
+  await up.click('#be-bedroom');
+  check('it comes back by itself', await until('l-word', /Quiet/, 20000));
+  check('and the alarm stops', await run('return window.audios[1].paused;'));
+  check('the page fits', await run('return document.documentElement.scrollWidth <= innerWidth;'));
+  await wait(26000);
+  await wait(6000);
+  check('after half a minute it goes dark and goes on', await run('return !document.getElementById("shade").hidden && !window.audios[0].paused;'));
+  shot('5-dark');
+} catch (err) { check(`it came to a stop: ${err.message.split('\n')[0]}`, false); shot('9-stopped'); }
+if (session) await ask('DELETE', session).catch(() => {});
+driver.kill();
+await browser.close();
+w.end();
+console.log(failed ? `${failed} FAILED` : 'All passed');
+process.exit(failed ? 1 : 0);

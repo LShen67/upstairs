@@ -1,0 +1,295 @@
+// Upstairs: a baby monitor from two phones. One stays in the bedroom, the other plays what it hears.
+
+import { isKey, meet, newKey, RELAYS } from './meet.js';
+import { Bedroom, Listener } from './link.js';
+import { check, Ear, howLong, LOST, loudness } from './judge.js';
+import { alarm, chime, nothing } from './sounds.js';
+import { encodeQR } from './vendor/qr.js';
+
+const $ = (id) => document.getElementById(id);
+const say = (id, words) => { if ($(id).textContent !== words) $(id).textContent = words; };
+const clock = (t) => new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+const meter = (id, size) => { $(id).style.transform = `translateX(${Math.round((size - 1) * 100)}%)`; };
+
+// ---- the pair: the key is in the link, after the #, which is never sent to the server ----
+const memory = {
+  get: (k) => { try { return localStorage.getItem(k); } catch { return null; } },
+  set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* the link itself is enough */ } },
+};
+const asked = new URLSearchParams(location.hash.slice(1));
+const key = [asked.get('k'), memory.get('upstairs-key')].find(isKey) || newKey();
+memory.set('upstairs-key', key);
+history.replaceState(null, '', `#k=${key}`);
+const linkFor = (room) => `${location.origin}${location.pathname}#k=${key}&room=${room}`;
+
+const suggested = asked.get('room') || memory.get('upstairs-room');
+if (suggested === 'bedroom') $('be-bedroom').classList.add('last');
+if (suggested === 'listener') $('be-listener').classList.add('last');
+if (asked.get('room')) say('ask', 'Tap the outlined room to start');
+// A second scan while the page is open changes only the part after the #.
+addEventListener('hashchange', () => location.reload());
+
+function invite(id, room) {
+  const box = $(id);
+  if (box.childElementCount) return;
+  box.append($('code').content.cloneNode(true));
+  const link = linkFor(room);
+  box.querySelector('.qr').innerHTML = encodeQR(link, 'svg', { border: 2 });
+  box.querySelector('.send').addEventListener('click', async () => {
+    try {
+      if (navigator.share) await navigator.share({ title: 'Upstairs', url: link });
+      else { await navigator.clipboard.writeText(link); box.querySelector('.send').textContent = 'Link copied'; }
+    } catch { /* thought better of it */ }
+  });
+}
+
+// ---- the screen stays on: a page stops when the phone goes to sleep ----
+let lock = null;
+let mayStay = true;
+async function stayOn() {
+  if (document.hidden || lock) return;
+  try {
+    lock = await navigator.wakeLock.request('screen');
+    mayStay = true;
+    lock.addEventListener('release', () => { lock = null; });
+  } catch { mayStay = false; }
+}
+const SLEEPS = 'This phone may switch its screen off, and then it stops. In its settings, let the screen stay on (iPhone: Display & Brightness, Auto-Lock, Never).';
+
+let touched = Date.now();
+function shade(may, word, more, size) {
+  const on = may && Date.now() - touched > 30000;
+  $('shade').hidden = !on;
+  if (!on) return;
+  say('shade-word', word);
+  say('shade-more', more);
+  meter('shade-meter', size);
+}
+addEventListener('pointerdown', () => { touched = Date.now(); });
+$('shade').addEventListener('click', () => { $('shade').hidden = true; });
+
+function show(page) {
+  document.body.dataset.page = page;
+  touched = Date.now();
+  scrollTo(0, 0);
+  stayOn();
+  document.addEventListener('visibilitychange', stayOn);
+}
+function state(name, colour) {
+  if (document.body.dataset.state === name) return;
+  document.body.dataset.state = name;
+  document.querySelector('meta[name=theme-color]').content = colour;
+}
+for (const b of document.querySelectorAll('.stop')) b.addEventListener('click', () => location.reload());
+
+// ---- the phone in the bedroom ----
+async function beBedroom() {
+  const wanted = { audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true } };
+  const context = new AudioContext();
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia(wanted);
+  } catch (err) {
+    context.close();
+    $('problem').hidden = false;
+    say('problem', err.name === 'NotAllowedError' ? 'The microphone is not allowed for this page. Tap the sign to the left of the address, allow the microphone, and try again.'
+      : 'This phone gives no sound from its microphone. Close other apps that use it, and try again.');
+    return;
+  }
+  memory.set('upstairs-room', 'bedroom');
+  show('bedroom');
+
+  const listen = context.createAnalyser();
+  listen.fftSize = 8192;
+  const samples = new Float32Array(listen.fftSize);
+  let source = null;
+  let track = null;
+  function use(from) {
+    if (source) source.disconnect();
+    track = from.getAudioTracks()[0];
+    source = context.createMediaStreamSource(from);
+    source.connect(listen);
+  }
+  use(stream);
+
+  const room = new Bedroom(track, () => {});
+  const line = await meet(key, (note) => room.heard(note), () => {}, globalThis.RELAYS || RELAYS);
+  room.start(line);
+  // Once a relay is there, tell a phone that is waiting already.
+  const greet = setInterval(() => { if (line.up()) { room.start(line); clearInterval(greet); } }, 300);
+
+  let battery = null;
+  navigator.getBattery?.().then((b) => { battery = b; }).catch(() => {});
+
+  const ear = new Ear();
+  let heardAt = Date.now();
+  let renewed = 0;
+  let had = false;
+  setInterval(async () => {
+    const now = Date.now();
+    if (context.state !== 'running') context.resume().catch(() => {});
+    listen.getFloatTimeDomainData(samples);
+    const level = loudness(samples);
+    // A microphone that is taken by a call gives perfect silence. A room never does.
+    if (track.readyState === 'live' && !track.muted && context.state === 'running' && level > -99) heardAt = now;
+    const mic = now - heardAt < 5000;
+    if (!mic && !document.hidden && now - renewed > 5000) {
+      renewed = now;
+      navigator.mediaDevices.getUserMedia(wanted).then((again) => { track.stop(); use(again); room.use(track); }).catch(() => {});
+    }
+    room.tell({ level: Math.round(level * 10) / 10, mic, hidden: document.hidden, battery: battery && { at: battery.level, charging: battery.charging } });
+
+    const n = room.listeners();
+    if (n) { had = true; $('b-invite').replaceChildren(); }
+    if (!n && !had) invite('b-invite', 'listener');
+    const size = ear.hear(level, now);
+    meter('b-meter', size);
+    const word = !mic ? 'No sound' : n ? 'Listening' : had ? 'Nobody there' : 'Ready';
+    const more = !mic ? 'The microphone is off. Is there a call?' : !n && !line.up() ? 'No internet. The phones need it to find each other.'
+      : n ? `The other phone hears this room.${mayStay ? '' : ` ${SLEEPS}`}` : had ? 'The other phone is gone. It can come back by itself.' : 'Now the other phone:';
+    say('b-word', word);
+    say('b-more', more);
+    shade(true, word, n ? 'Tap for more' : more, size);
+  }, 250);
+}
+
+// ---- the phone that comes along ----
+async function beListener() {
+  // Only a tap may start a sound. These three are started now, so that they may sound later.
+  const [live, bell, ding] = [new Audio(), new Audio(), new Audio()];
+  if (navigator.audioSession) navigator.audioSession.type = 'playback';           // iPhone: also when the switch is on silent
+  for (const a of [live, bell, ding]) { a.setAttribute('playsinline', ''); a.src = nothing(); a.loop = true; a.play().catch(() => {}); }
+  document.body.append(live);
+  memory.set('upstairs-room', 'listener');
+  show('listener');
+  invite('l-invite', 'bedroom');
+
+  const ear = new Ear();
+  const begun = Date.now();
+  let beat = 0;
+  let sound = 0;
+  let last = { mic: true };
+  let ok = 0;
+  let ever = false;
+  let playing = false;
+  let size = 0;
+  let hushed = false;
+  let ringing = false;
+  let away = 0;                            // since when nothing was heard
+  let note = '';
+  let noteUntil = 0;
+  let ticked = Date.now();
+  let lastNoise = 0;
+  const remember = (words, minutes = 15) => { note = words; noteUntil = Date.now() + minutes * 60000; };
+
+  function play() {
+    if (!live.srcObject) return;
+    live.play().then(() => { playing = true; $('again').hidden = true; }).catch(() => { playing = false; $('again').hidden = false; });
+  }
+  live.addEventListener('pause', () => { if (live.srcObject) { playing = false; setTimeout(play, 300); } });
+  $('again').addEventListener('click', play);
+
+  const link = new Listener({
+    sound(stream) {
+      live.removeAttribute('src');
+      live.loop = false;
+      live.srcObject = stream;
+      play();
+    },
+    state(what) {
+      const now = Date.now();
+      beat = now;
+      last = what;
+      const was = ear.noisy;
+      size = ear.hear(what.level, now);
+      if (ear.noisy && !was) {
+        if (now - lastNoise > 60000) { ding.src = chime(); ding.loop = false; ding.play().catch(() => {}); }
+        navigator.vibrate?.([300, 150, 300]);
+      }
+      if (ear.noisy) lastNoise = now;
+    },
+    trouble() {},
+  });
+  const line = await meet(key, (n) => link.heard(n), (up) => { if (up === 1 && waiting()) link.ask(); }, globalThis.RELAYS || RELAYS);
+  function waiting() { return !link.pc; }
+  link.start(line);
+
+  function ring(on) {
+    if (on === ringing) return;
+    ringing = on;
+    if (on) { bell.src = alarm(); bell.loop = true; bell.play().catch(() => {}); } else bell.pause();
+  }
+  $('hush').addEventListener('click', () => { hushed = true; });
+
+  let turns = 0;
+  setInterval(async () => {
+    const now = Date.now();
+    if (now - ticked > 6000 && ever) remember(`This phone was asleep from ${clock(ticked)} to ${clock(now)} and played nothing. Keep this page open.`);
+    ticked = now;
+    turns += 1;
+    if (turns % 2 === 0 && await link.arrived()) sound = Date.now();
+
+    if (!ever) {
+      if (beat && sound && playing) { ever = true; ok = now; $('l-invite').replaceChildren(); remember('If you hear a whistle, the two phones are too close together.', 1); } else {
+        const long = now - begun > 15000;
+        say('l-word', 'Looking for it');
+        say('l-more', !line.up() && now - begun > 4000 ? 'No internet. The phones need it to find each other.'
+          : link.failed ? 'The phones found each other, but the Wi-Fi keeps them apart. Put both on the same Wi-Fi, and not on a guest network.'
+            : long ? 'Is this page open on the bedroom phone too, and did you tap the bedroom there?' : 'Open this page on the bedroom phone as well.');
+        link.again();
+        return;
+      }
+    }
+
+    const c = check({ now, beat, sound, mic: last.mic, playing: playing && !live.paused, ok });
+    if (c.late && !away) away = c.ok;
+    if (!c.late && away) {
+      if (now - away > LOST) remember(clock(away) === clock(now) ? `Nothing was heard for ${Math.round((now - away) / 1000)} seconds at ${clock(now)}.` : `Nothing was heard from ${clock(away)} to ${clock(now)}.`);
+      away = 0;
+      hushed = false;
+    }
+    ok = c.ok;
+    if (c.why === 'silent') link.again();
+    if (c.why === 'player') play();
+
+    if (c.lost) {
+      state('lost', '#c21f2c');
+      say('l-word', 'Can’t hear it');
+      say('l-more', c.why === 'mic' ? 'The microphone of the bedroom phone is off. Perhaps it has a call.'
+        : c.why === 'player' ? 'This phone has stopped playing the sound.'
+          : `Nothing from the bedroom phone since ${clock(ok)}. ${line.up() ? 'Go and look.' : 'This phone has no internet either.'}`);
+      ring(!hushed);
+      if (!hushed && turns % 4 === 0) navigator.vibrate?.([400, 200, 400]);
+    } else {
+      ring(false);
+      state(ear.noisy ? 'noise' : 'quiet', ear.noisy ? '#ffb52e' : '#101536');
+      say('l-word', ear.noisy ? 'Noise' : 'Quiet');
+      say('l-more', c.late ? 'One moment, reconnecting' : `For ${howLong(now - ear.since)}`);
+    }
+    $('hush').hidden = !(c.lost && !hushed);
+    meter('l-meter', c.late ? 0 : size);
+
+    const weak = last.battery && !last.battery.charging && last.battery.at <= 0.25;
+    const words = [
+      weak && `The bedroom phone is at ${Math.round(last.battery.at * 100)}%. Plug it in.`,
+      last.hidden && !c.late && 'The page on the bedroom phone is not on its screen, and may stop. Open it there.',
+      now < noteUntil && note,
+      !mayStay && SLEEPS,
+    ].filter(Boolean).join('\n');
+    $('l-note').hidden = !words;
+    say('l-note', words);
+
+    if (turns % 4 === 1) {
+      $('trace').hidden = false;
+      $('bars').innerHTML = ear.picture(now).map((v, i) => (v === null ? '' : `<rect x="${i * 10 + 1}" width="8" y="${(97 - v * 97).toFixed(1)}" height="${(3 + v * 97).toFixed(1)}"/>`)).join('');
+    }
+    shade(!c.late && !ear.noisy, 'Quiet', `For ${howLong(now - ear.since)}`, size);
+  }, 500);
+}
+
+function begin(what) {
+  let busy = false;
+  return async () => { if (busy) return; busy = true; $('problem').hidden = true; await what(); busy = false; };
+}
+$('be-bedroom').addEventListener('click', begin(beBedroom));
+$('be-listener').addEventListener('click', begin(beListener));
