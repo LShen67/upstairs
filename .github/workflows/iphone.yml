@@ -6,13 +6,21 @@ permissions:
 jobs:
   iphone:
     runs-on: macos-latest
-    timeout-minutes: 8
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - run: npm install --no-audit --no-fund && npm install --no-save --no-audit --no-fund playwright && npx playwright install chromium-headless-shell > /dev/null
+      # These Macs have a pretend sound device that sometimes does not start (actions/runner-images 13668, 10902).
+      # Safari stands still when it wants to play something then, so it is woken up first.
+      - name: Wake the sound
+        run: |
+          devices() { system_profiler SPAudioDataType | grep -E "^ {8}[A-Za-z].*:" || true; }
+          echo "iOS sound devices:"; devices
+          if [ -z "$(devices)" ]; then sudo killall coreaudiod || true; sleep 8; echo "iOS after a restart:"; devices; fi
+          s=$(date +%s); perl -e 'alarm 150; exec @ARGV' afplay /System/Library/Sounds/Glass.aiff && echo "iOS sound played" || echo "iOS sound does NOT play"; echo "iOS took $(( $(date +%s) - s )) s"
       - name: Start the iPhone
         run: |
           ID=$(xcrun simctl list devices available -j | node -e 'const d=JSON.parse(require("fs").readFileSync(0)).devices;const all=Object.keys(d).filter(k=>/iOS/.test(k)).sort((a,b)=>a.localeCompare(b,undefined,{numeric:true})).flatMap(k=>d[k].map(x=>({...x,os:k})));const p=all.filter(x=>/^iPhone \d+( Pro)?$/.test(x.name)).pop()||all.filter(x=>/iPhone/.test(x.name)).pop();console.error(p.name,p.os);console.log(p.udid)')

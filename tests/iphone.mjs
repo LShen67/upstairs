@@ -133,7 +133,14 @@ try {
   await wait(6000);
   check('after half a minute it goes dark and goes on', await run('return !document.getElementById("shade").hidden && !window.audios[0].paused;'));
   await shot('5-dark');
-} catch (err) { check(`it came to a stop: ${err.message.split('\n')[0]}`, false); await shot('9-stopped'); }
+} catch (err) {
+  check(`it came to a stop: ${err.message.split('\n')[0]}`, false);
+  await shot('9-stopped');
+  // What is Safari waiting for? The busiest lines of the page's own program.
+  await new Promise((done) => {
+    execFile('sh', ['-c', 'for p in $(pgrep -f "Simul.*WebKit.WebContent" | tail -3); do echo "== $p"; sudo sample $p 1 -mayDie 2>/dev/null | grep -A45 "Call graph" | grep -oE "[A-Za-z_:~]{6,}[^(]*\\(in [A-Za-z]+\\)" | grep -iE "audio|media|wait|semaphore|mach_msg|xpc|WebRTC|JavaScript" | head -14; done'], { timeout: 40000 }, (e, out) => { console.log(String(out).split('\n').map((l) => `seen in ${l}`).join('\n')); done(); });
+  });
+}
 if (session) await ask('DELETE', session).catch(() => {});
 driver.kill();
 await browser.close();
