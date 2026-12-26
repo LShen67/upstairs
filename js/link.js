@@ -104,7 +104,12 @@ export class Listener {
   ask() {
     this.turn = name();
     this.asked = Date.now();
-    this.line.note({ is: 'hello', from: this.me, turn: this.turn });
+    this.repeat();
+  }
+
+  /** The same question once more, for a relay that has only just come up. The bedroom answers it once. */
+  repeat() {
+    if (this.line && this.turn) this.line.note({ is: 'hello', from: this.me, turn: this.turn });
   }
 
   async heard(note) {

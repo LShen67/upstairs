@@ -31,7 +31,15 @@ const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gestur
 let session = null;
 try {
   await wait(1500);
-  const made = await ask('POST', '/session', { capabilities: { alwaysMatch: { browserName: 'safari', platformName: 'iOS', 'safari:useSimulator': true, 'safari:deviceUDID': process.env.IPHONE } } });
+  // The very first start of Safari takes longer than the driver waits, so it is started before, and asked more than once.
+  execFileSync('xcrun', ['simctl', 'openurl', process.env.IPHONE, `http://localhost:${w.port}/icon.svg`], { stdio: 'ignore', timeout: 90000 });
+  await wait(20000);
+  shot('0-safari');
+  const wanted = { capabilities: { alwaysMatch: { browserName: 'safari', platformName: 'iOS', 'safari:useSimulator': true, 'safari:deviceUDID': process.env.IPHONE } } };
+  let made = null;
+  for (let i = 1; !made; i += 1) {
+    try { made = await ask('POST', '/session', wanted); } catch (err) { console.log(`try ${i}: ${err.message.slice(0, 200)}`); if (i === 4) throw err; await wait(5000); }
+  }
   session = `/session/${made.sessionId}`;
   console.log('Safari', made.capabilities.browserVersion, made.capabilities['safari:deviceName'] || '', made.capabilities['safari:platformVersion'] || '');
   const run = (script, ...args) => ask('POST', `${session}/execute/async`, { script: `const done = arguments[arguments.length - 1]; (async () => { ${script} })().then(done, (e) => done('ERROR ' + e.message));`, args });

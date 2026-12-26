@@ -157,6 +157,7 @@ async function beBedroom() {
 async function beListener() {
   // Only a tap may start a sound. These three are started now, so that they may sound later.
   const [live, bell, ding] = [new Audio(), new Audio(), new Audio()];
+  const sounds = { alarm: alarm(), chime: chime() };                              // made now, so that they are there when needed
   if (navigator.audioSession) navigator.audioSession.type = 'playback';           // iPhone: also when the switch is on silent
   for (const a of [live, bell, ding]) { a.setAttribute('playsinline', ''); a.src = nothing(); a.loop = true; a.play().catch(() => {}); }
   document.body.append(live);
@@ -203,21 +204,20 @@ async function beListener() {
       const was = ear.noisy;
       size = ear.hear(what.level, now);
       if (ear.noisy && !was) {
-        if (now - lastNoise > 60000) { ding.src = chime(); ding.loop = false; ding.play().catch(() => {}); }
+        if (now - lastNoise > 60000) { ding.src = sounds.chime; ding.loop = false; ding.play().catch(() => {}); }
         navigator.vibrate?.([300, 150, 300]);
       }
       if (ear.noisy) lastNoise = now;
     },
     trouble() {},
   });
-  const line = await meet(key, (n) => link.heard(n), (up) => { if (up === 1 && waiting()) link.ask(); }, globalThis.RELAYS || RELAYS);
-  function waiting() { return !link.pc; }
+  const line = await meet(key, (n) => link.heard(n), () => link.repeat(), globalThis.RELAYS || RELAYS);
   link.start(line);
 
   function ring(on) {
     if (on === ringing) return;
     ringing = on;
-    if (on) { bell.src = alarm(); bell.loop = true; bell.play().catch(() => {}); } else bell.pause();
+    if (on) { bell.src = sounds.alarm; bell.loop = true; bell.play().catch(() => {}); } else bell.pause();
   }
   $('hush').addEventListener('click', () => { hushed = true; });
 

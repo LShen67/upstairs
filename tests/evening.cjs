@@ -96,7 +96,11 @@ else (async () => {
       return 0;
     };
     page.energy = () => page.evaluate(async () => { let e = 0; for (const p of window.pcs) (await p.getStats()).forEach((s) => { if (s.type === 'inbound-rtp') e = s.totalAudioEnergy; }); return e; });
-    page.ringing = () => page.evaluate(() => !window.audios[1].paused && window.audios[1].duration > 1.5);
+    page.ringing = async (ms = 0) => {
+      const now = () => page.evaluate(() => !window.audios[1].paused && window.audios[1].duration > 1.5);
+      for (const t = Date.now(); Date.now() - t < ms; await wait(100)) if (await now()) return true;
+      return now();
+    };
     page.shot = async (name) => { if (process.env.SHOTS) { fs.mkdirSync(process.env.SHOTS, { recursive: true }); await page.waitForTimeout(500); await page.screenshot({ path: path.join(process.env.SHOTS, `${name}.png`) }); } };
     page.scene = scene;
     return page;
@@ -162,7 +166,7 @@ else (async () => {
       const t = Date.now();
       await up.close();
       check(s, 'soon it says that something is wrong', !!(await down.is('l-more', /reconnecting/, 6500)), `${Date.now() - t} ms`);
-      check(s, 'then comes the alarm', !!(await down.is('l-word', /Can.t hear it/, 9000)) && await down.ringing(), `after ${((Date.now() - t) / 1000).toFixed(1)} s`);
+      check(s, 'then comes the alarm', !!(await down.is('l-word', /Can.t hear it/, 9000)) && await down.ringing(1000), `after ${((Date.now() - t) / 1000).toFixed(1)} s`);
       await down.shot('7-lost');
       await down.click('#hush');
       await wait(900);
@@ -174,7 +178,7 @@ else (async () => {
       check(s, 'when the bedroom phone is back, so is the sound, by itself', !!(await down.is('l-word', /Quiet/, 12000)), `${Date.now() - b} ms`);
       check(s, 'and it says what was missed', /Nothing was heard (from \d\d:\d\d to|for \d+ seconds at) \d\d:\d\d/.test(await down.words('l-note')), await down.words('l-note'));
       await again.close();
-      check(s, 'the alarm is armed again', !!(await down.is('l-word', /Can.t hear it/, 16000)) && await down.ringing());
+      check(s, 'the alarm is armed again', !!(await down.is('l-word', /Can.t hear it/, 16000)) && await down.ringing(1000));
       return [down];
     },
 
@@ -183,7 +187,7 @@ else (async () => {
       check(s, 'connected', took);
       await up.evaluate(() => window.dead(true));
       const t = Date.now();
-      check(s, 'a microphone that a call took away raises the alarm too', !!(await down.is('l-more', /microphone of the bedroom phone/, 22000)) && await down.ringing(), `after ${((Date.now() - t) / 1000).toFixed(1)} s`);
+      check(s, 'a microphone that a call took away raises the alarm too', !!(await down.is('l-more', /microphone of the bedroom phone/, 22000)) && await down.ringing(1000), `after ${((Date.now() - t) / 1000).toFixed(1)} s`);
       await up.evaluate(() => window.dead(false));
       check(s, 'and it goes on when the microphone is back', !!(await down.is('l-word', /Quiet/, 9000)) && !(await down.ringing()));
       return [up, down];
