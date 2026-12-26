@@ -41,7 +41,11 @@ try {
   }
   session = `/session/${made.sessionId}`;
   console.log('Safari', made.capabilities.browserVersion, made.capabilities['safari:deviceName'] || '', made.capabilities['safari:platformVersion'] || '');
-  const run = (script, ...args) => ask('POST', `${session}/execute/async`, { script: `const done = arguments[arguments.length - 1]; (async () => { ${script} })().then(done, (e) => done('ERROR ' + e.message));`, args });
+  const run = async (script) => {
+    const said = await ask('POST', `${session}/execute/async`, { script: `const done = arguments[arguments.length - 1]; (async () => { ${script} })().then(done, (e) => done('ERROR ' + e.message));`, args: [] });
+    if (typeof said === 'string' && said.startsWith('ERROR')) throw new Error(`in the page: ${said}`);
+    return said;
+  };
   const words = (id) => run('return document.getElementById(arguments_0).innerText.replace(/\\s+/g, " ").trim();'.replace('arguments_0', JSON.stringify(id)));
   const until = async (id, pattern, ms) => { const t = Date.now(); while (Date.now() - t < ms) { if (pattern.test(await words(id))) return Date.now() - t || 1; await wait(200); } return 0; };
   const click = async (css) => { const e = await ask('POST', `${session}/element`, { using: 'css selector', value: css }); await ask('POST', `${session}/element/${Object.values(e)[0]}/click`, {}); };
@@ -72,7 +76,9 @@ try {
   check('the page opens in Safari on the iPhone', /outlined/.test(await words('ask')), await words('ask'));
   await shot('1-start');
   await run(`globalThis.RELAYS = ['ws://localhost:${w.port}/a']; const R = RTCPeerConnection; window.pcs = []; window.RTCPeerConnection = class extends R { constructor(c) { super(c); window.pcs.push(this); } }; const A = Audio; window.audios = []; window.Audio = class extends A { constructor(...a) { super(...a); window.audios.push(this); } }; return 1;`);
-  await click('#be-listener');
+  // The first tap may only close one of Safari's own tips that lies on top.
+  for (let i = 0; i < 5 && (await run('return document.body.dataset.page;')) !== 'listener'; i += 1) { await click('#be-listener'); await wait(1500); }
+  check('a tap on the room starts it', (await run('return document.body.dataset.page;')) === 'listener');
   check('it hears the bedroom', await until('l-word', /Quiet/, 20000), `${await words('l-word')} / ${await words('l-more')}`);
   const energy = () => run('let e = 0, n = 0; for (const p of window.pcs) (await p.getStats()).forEach((s) => { if (s.type === "inbound-rtp") { e = s.totalAudioEnergy || 0; n = s.packetsReceived; } }); return [e, n];');
   const a = await energy();
