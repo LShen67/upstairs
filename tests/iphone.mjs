@@ -1,6 +1,6 @@
 // Safari on a simulated iPhone listens to a bedroom that is played by Chromium on the same Mac.
 // Needs a Mac with Xcode, a booted iPhone (IPHONE=<its id>) and Playwright. See .github/workflows/iphone.yml
-import { execFileSync, spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 
@@ -12,10 +12,9 @@ const check = (name, ok, more) => {
   if (!ok) failed += 1;
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${more === undefined || more === '' ? '' : `   [${more}]`}`);
 };
-const shot = (name) => {
-  mkdirSync('shots', { recursive: true });
-  try { execFileSync('xcrun', ['simctl', 'io', process.env.IPHONE, 'screenshot', `shots/${name}.png`], { stdio: 'ignore', timeout: 20000 }); } catch { /* only a picture */ }
-};
+/** Something for the simulated iPhone. Never waits in a way that stops the web server in this same program. */
+const phone = (...args) => new Promise((done) => { execFile('xcrun', ['simctl', ...args], { timeout: 60000 }, (err) => done(!err)); });
+const shot = (name) => { mkdirSync('shots', { recursive: true }); return phone('io', process.env.IPHONE, 'screenshot', `shots/${name}.png`); };
 
 const PORT = 4567;
 const driver = spawn('safaridriver', ['-p', String(PORT)], { stdio: 'inherit' });
@@ -32,9 +31,9 @@ let session = null;
 try {
   await wait(1500);
   // The very first start of Safari takes longer than the driver waits, so it is started before, and asked more than once.
-  execFileSync('xcrun', ['simctl', 'openurl', process.env.IPHONE, `http://localhost:${w.port}/icon.svg`], { stdio: 'ignore', timeout: 90000 });
+  await phone('launch', process.env.IPHONE, 'com.apple.mobilesafari');
   await wait(20000);
-  shot('0-safari');
+  await shot('0-safari');
   const wanted = { capabilities: { alwaysMatch: { browserName: 'safari', platformName: 'iOS', 'safari:useSimulator': true, 'safari:deviceUDID': process.env.IPHONE } } };
   let made = null;
   for (let i = 1; !made; i += 1) {
@@ -71,7 +70,7 @@ try {
   await ask('POST', `${session}/url`, { url: `${up.url()}&room=listener` });
   await wait(1500);
   check('the page opens in Safari on the iPhone', /outlined/.test(await words('ask')), await words('ask'));
-  shot('1-start');
+  await shot('1-start');
   await run(`globalThis.RELAYS = ['ws://localhost:${w.port}/a']; const R = RTCPeerConnection; window.pcs = []; window.RTCPeerConnection = class extends R { constructor(c) { super(c); window.pcs.push(this); } }; const A = Audio; window.audios = []; window.Audio = class extends A { constructor(...a) { super(...a); window.audios.push(this); } }; return 1;`);
   await click('#be-listener');
   check('it hears the bedroom', await until('l-word', /Quiet/, 20000), `${await words('l-word')} / ${await words('l-more')}`);
@@ -83,13 +82,13 @@ try {
   check('and Safari plays it', await run('return !window.audios[0].paused && !window.audios[0].muted && window.audios[0].currentTime > 1;'), String(await run('return window.audios[0].currentTime;')));
   check('the screen may stay on', !/switch its screen off/.test(await words('l-note')), await words('l-note'));
   check('the silent switch is overruled', (await run('return navigator.audioSession ? navigator.audioSession.type : "none";')) === 'playback');
-  shot('2-quiet');
+  await shot('2-quiet');
   await up.evaluate(() => window.cry(true));
   check('crying is noise', await until('l-word', /Noise/, 8000));
   await wait(2500);
   const c = await energy();
   check('and it is loud', c[0] > b[0] * 3, `${b[0]} -> ${c[0]}`);
-  shot('3-noise');
+  await shot('3-noise');
   await up.evaluate(() => window.cry(false));
   check('quiet again', await until('l-word', /Quiet/, 10000));
   const link = up.url();
@@ -97,7 +96,7 @@ try {
   await up.goto('about:blank');
   check('the bedroom phone is gone: alarm', await until('l-word', /Can.t hear it/, 16000), `after ${((Date.now() - t) / 1000).toFixed(1)} s`);
   check('and the iPhone sounds it', await run('return !window.audios[1].paused && window.audios[1].duration > 1.5;'));
-  shot('4-lost');
+  await shot('4-lost');
   await up.goto(link);
   await up.click('#be-bedroom');
   check('it comes back by itself', await until('l-word', /Quiet/, 20000));
@@ -106,8 +105,8 @@ try {
   await wait(26000);
   await wait(6000);
   check('after half a minute it goes dark and goes on', await run('return !document.getElementById("shade").hidden && !window.audios[0].paused;'));
-  shot('5-dark');
-} catch (err) { check(`it came to a stop: ${err.message.split('\n')[0]}`, false); shot('9-stopped'); }
+  await shot('5-dark');
+} catch (err) { check(`it came to a stop: ${err.message.split('\n')[0]}`, false); await shot('9-stopped'); }
 if (session) await ask('DELETE', session).catch(() => {});
 driver.kill();
 await browser.close();
