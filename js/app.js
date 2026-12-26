@@ -74,6 +74,7 @@ function show(page) {
   scrollTo(0, 0);
   stayOn();
   document.addEventListener('visibilitychange', stayOn);
+  addEventListener('click', stayOn);       // when it was refused, the next tap asks again
 }
 function state(name, colour) {
   if (document.body.dataset.state === name) return;
@@ -85,6 +86,7 @@ for (const b of document.querySelectorAll('.stop')) b.addEventListener('click', 
 // ---- the phone in the bedroom ----
 async function beBedroom() {
   const wanted = { audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true } };
+  stayOn();                                // at once: an iPhone allows it only right after a tap, and the question about the microphone takes time
   const context = new AudioContext();
   let stream;
   try {
