@@ -93,10 +93,11 @@ try {
   for (let i = 0; i < 3 && await up.evaluate(() => document.body.dataset.page) !== 'bedroom'; i += 1) { allowed.push(await tapWords('Allow while visiting the site|While using the app|Allow|Allow this time', 8000)); await wait(1500); }
   check('it asks for the microphone and starts', await until(up, 'b-word', /Ready/, 10000), allowed.join(', '));
   await shot('2-bedroom');
-  // A simulated microphone may be silent at first. The app has to notice that and ask for it again.
-  check('the microphone gives sound, at once or after it was asked for again', await until(up, 'b-word', /Ready/, 30000), await words(up, 'b-word'));
-  await wait(6000);
-  await levels('before');
+  await wait(20000);
+  const before = await levels('before');
+  // The simulated phone of today passes on no sound. Then the only right thing is the alarm; with sound, everything else.
+  const hears = before.filter((l) => l > -99).length > before.length / 2;
+  check('the bedroom phone says how it is', hears ? /Ready/.test(await words(up, 'b-word')) : /No sound/.test(await words(up, 'b-word')), `${hears ? 'with' : 'without'} sound: ${await words(up, 'b-word')}`);
 
   const down = await (await browser.newContext({ viewport: { width: 390, height: 780 }, permissions: ['microphone'] })).newPage();
   await down.addInitScript((port) => { globalThis.RELAYS = [`ws://127.0.0.1:${port}/a`]; }, w.port);
@@ -104,17 +105,26 @@ try {
   await down.click('#be-listener');
   check('the other phone hears it', await until(down, 'l-word', /Quiet/, 25000), `${await words(down, 'l-word')} / ${await words(down, 'l-more')}`);
   check('the screen may stay on', !/switch its screen off/.test(await words(up, 'b-more')), await words(up, 'b-more'));
-  await wait(15000);
-  await levels('quiet room');
-  check('a quiet room stays quiet', /Quiet/.test(await words(down, 'l-word')), await words(down, 'l-word'));
-  crying = true;
-  const heard1 = await until(down, 'l-word', /Noise/, 15000);
-  const loud = await levels('crying');
-  // Whether the made-up crying gets into the simulated phone is not up to the app. When it does, it has to be noise.
-  if (loud.at(-1) > -35) check('crying is noise', heard1, await words(down, 'l-word'));
-  else console.log('seen in the microphone: the crying does not get into this simulated phone');
-  crying = false;
-  check('and quiet afterwards', await until(down, 'l-word', /Quiet/, 20000), await words(down, 'l-word'));
+  if (hears) {
+    await wait(15000);
+    await levels('quiet room');
+    check('a quiet room stays quiet', /Quiet/.test(await words(down, 'l-word')), await words(down, 'l-word'));
+    crying = true;
+    const heard1 = await until(down, 'l-word', /Noise/, 15000);
+    const loud = await levels('crying');
+    // Whether the made-up crying gets into the simulated phone is not up to the app. When it does, it has to be noise.
+    if (loud.at(-1) > -35) check('crying is noise', heard1, await words(down, 'l-word'));
+    else console.log('seen in the microphone: the crying does not get into this simulated phone');
+    crying = false;
+    check('and quiet afterwards', await until(down, 'l-word', /Quiet/, 20000), await words(down, 'l-word'));
+  } else {
+    const t = Date.now();
+    check('a microphone that gives nothing raises the alarm', await until(down, 'l-more', /microphone of the bedroom phone/, 30000), `after ${Math.round((Date.now() - t) / 1000)} s`);
+    let stayed = true;
+    for (const s = Date.now(); Date.now() - s < 25000; await wait(500)) stayed = stayed && /Can.t hear it/.test(await words(down, 'l-word'));
+    check('and the alarm stays, however often the microphone is asked for again', stayed);
+    await levels('during the alarm');
+  }
 
   await sh('settings put system screen_off_timeout 15000');
   await wait(35000);
@@ -133,7 +143,8 @@ try {
   check('with the screen off it either still hears crying, or it raises the alarm', /Noise/.test(heard) || /Can.t hear it/.test(heard), `off: ${asleep}, crying: ${heard}, note: ${await words(down, 'l-note')}`);
   crying = false;
   await sh('settings put system screen_off_timeout 600000; input keyevent WAKEUP; wm dismiss-keyguard; sleep 1; input swipe 540 1900 540 500 200; sleep 1; am start -n com.android.chrome/com.google.android.apps.chrome.Main');
-  check('and when it is on again, all is well', await until(down, 'l-word', /Quiet/, 40000), await words(down, 'l-more'));
+  // With sound: quiet. Without: connected again, and the alarm is about the microphone, no longer about the phone.
+  check('and when it is on again, it is connected again', await until(down, hears ? 'l-word' : 'l-more', hears ? /Quiet/ : /microphone of the bedroom phone/, 40000), await words(down, 'l-more'));
   await levels('after the screen was off');
   await shot('4-again');
 } catch (err) { check(`it came to a stop: ${err.message.split('\n')[0]}`, false); await shot('9-stopped'); }

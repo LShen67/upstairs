@@ -9,10 +9,16 @@ const NOTHING = -99;                       // dB: not a silent room, but no micr
 const BUCKET = 30000;                      // one bar of the picture of the last half hour
 export const BARS = 60;
 
-/** Loudness of a piece of sound in dB: 0 is as loud as the microphone can take, -100 is nothing. */
+/**
+ * Loudness of a piece of sound in dB: 0 is as loud as the microphone can take, -100 is nothing.
+ * Only what moves is sound: a dead microphone may give the same small number for ever instead of zero.
+ */
 export function loudness(samples) {
+  let middle = 0;
+  for (const s of samples) middle += s;
+  middle /= samples.length;
   let sum = 0;
-  for (const s of samples) sum += s * s;
+  for (const s of samples) sum += (s - middle) ** 2;
   return Math.max(-100, 10 * Math.log10(sum / samples.length + 1e-10));
 }
 

@@ -25,6 +25,8 @@ test('loudness is in dB', () => {
   assert.equal(Math.round(loudness([1, -1, 1, -1])), 0);
   assert.equal(Math.round(loudness([0.1, -0.1])), -20);
   assert.equal(Math.round(loudness([0, 0])), -100);
+  assert.equal(Math.round(loudness(new Float32Array(8192).fill(0.00011))), -100, 'a frozen microphone is a dead one');
+  assert.equal(Math.round(loudness([0.3, 0.1])), -20, 'what it is shifted by does not count');
 });
 
 test('a quiet room stays quiet all night, in rooms of every kind', () => {
