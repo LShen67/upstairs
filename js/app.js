@@ -249,12 +249,29 @@ async function beListener() {
   const line = await meet(key, (n) => link.heard(n), () => link.repeat(), globalThis.RELAYS || RELAYS);
   link.start(line);
 
+  // The one sound that must not fail. Twice a second it is looked at whether it really moves on; if it does not for two
+  // seconds, the other player takes over, and so on.
+  let ringer = bell;
+  let at = -1;
+  let still = 0;
+  const sing = (player) => { player.src = sounds.alarm; player.loop = true; player.play().catch(() => {}); };
   function ring(on) {
     if (on !== ringing) {
       ringing = on;
-      if (on) { bell.src = sounds.alarm; bell.loop = true; } else bell.pause();
+      at = -1;
+      still = 0;
+      for (const a of [bell, ding]) a.pause();
+      if (on) sing(ringer);
     }
-    if (on && bell.paused) bell.play().catch(() => {});                          // again and again, until it does
+    if (!on) return;
+    still = ringer.paused || ringer.currentTime === at ? still + 1 : 0;
+    at = ringer.currentTime;
+    if (still >= 4) {
+      ringer.pause();
+      ringer = ringer === bell ? ding : bell;
+      still = 0;
+      sing(ringer);
+    } else if (ringer.paused) ringer.play().catch(() => {});
   }
   $('hush').addEventListener('click', () => { hushed = true; });
 

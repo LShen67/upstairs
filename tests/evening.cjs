@@ -118,7 +118,7 @@ else (async () => {
     };
     page.energy = () => page.evaluate(async () => { let e = 0; for (const p of window.pcs) (await p.getStats()).forEach((s) => { if (s.type === 'inbound-rtp') e = s.totalAudioEnergy; }); return e; });
     page.ringing = async (ms = 0) => {
-      const now = () => page.evaluate(() => !window.audios[1].paused && window.audios[1].duration > 1.5);
+      const now = () => page.evaluate(() => window.audios.slice(1).some((a) => !a.paused && a.duration > 1.5 && a.currentTime > 0));
       for (const t = Date.now(); Date.now() - t < ms; await wait(100)) if (await now()) return true;
       return now();
     };
@@ -230,6 +230,20 @@ else (async () => {
       const t = Date.now();
       check(s, 'a microphone that is frozen raises the alarm as well', !!(await down.is('l-more', /microphone of the bedroom phone/, 24000)) && await down.ringing(1000), `after ${((Date.now() - t) / 1000).toFixed(1)} s`);
       return [up, down];
+    },
+
+    async mute(w, s) {
+      const { up, down, took } = await pair(w, s);
+      check(s, 'connected', took);
+      await down.evaluate(() => { const bell = window.audios[1]; bell.pause(); bell.play = () => new Promise(() => {}); });       // a player that hangs
+      await up.close();
+      await down.is('l-word', /Can.t hear it/, 16000);
+      const t = Date.now();
+      check(s, 'when the player of the alarm hangs, another one sounds it', await down.ringing(5000), `${Date.now() - t} ms later`);
+      await down.click('#hush');
+      await wait(900);
+      check(s, 'and it can be stopped as well', !(await down.ringing()));
+      return [down];
     },
 
     async relays(w, s) {

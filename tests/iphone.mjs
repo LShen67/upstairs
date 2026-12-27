@@ -128,12 +128,18 @@ try {
   check('the bedroom phone is gone: alarm', await until('l-word', /Can.t hear it/, 40000), `seen after ${((Date.now() - t) / 1000).toFixed(1)} s`);
   const lag = await run('return (window.lostAt - window.lastSign) / 1000;');
   check('ten seconds after the last sign of life', lag > 8.5 && lag < 12.5, `${lag.toFixed(1)} s on the clock of the page`);
-  check('and the iPhone sounds it', await run('return !window.audios[1].paused && window.audios[1].duration > 1.5;'));
+  let players = '';
+  let sounds = false;
+  for (let i = 0; i < 12 && !sounds; i += 1) {
+    [players, sounds] = await run('const a = window.audios.slice(1); return [a.map((x) => `${x.paused ? "paused" : "playing"} ${x.currentTime.toFixed(1)} of ${x.duration}`).join(", "), a.some((x) => !x.paused && x.duration > 1.5 && x.currentTime > 0)];');
+    if (!sounds) await wait(500);
+  }
+  check('and the iPhone sounds it', sounds, players);
   await shot('4-lost');
   await up.goto(link);
   await up.click('#be-bedroom');
   check('it comes back by itself', await until('l-word', /Quiet/, 20000));
-  check('and the alarm stops', await run('return window.audios[1].paused;'));
+  check('and the alarm stops', await run('return window.audios.slice(1).every((x) => x.paused || x.duration < 1.5);'));
   check('the page fits', await run('return document.documentElement.scrollWidth <= innerWidth;'));
   await wait(26000);
   await wait(6000);
