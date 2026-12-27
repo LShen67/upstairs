@@ -21,19 +21,23 @@ function relay(server) {
   const at = new Map();
   const wss = new WebSocketServer({ noServer: true });
   let on = true;
+  let deaf = new WeakSet();
   const seen = [];
   server.on('upgrade', (q, socket, head) => {
     if (!on) { socket.destroy(); return; }
     wss.handleUpgrade(q, socket, head, (ws) => {
       ws.on('message', (m) => {
+        if (deaf.has(ws)) return;
         const [what, a, b] = JSON.parse(m);
-        if (what === 'REQ') at.set(ws, [a, b['#x'][0]]);
+        if (what === 'REQ') { at.set(ws, [a, b['#x'][0]]); ws.send(JSON.stringify(['EOSE', a])); }
         if (what === 'EVENT') { seen.push(a); for (const [other, [sub, place]] of at) if (place === a.tags[0][1]) other.send(JSON.stringify(['EVENT', sub, a])); }
       });
       ws.on('close', () => at.delete(ws));
     });
   });
-  return { seen, on(yes) { on = yes; if (!yes) for (const ws of wss.clients) ws.terminate(); } };
+  /** The connections there are now go dead without a word, as after a change of Wi-Fi. New ones work. */
+  const dead = () => { for (const ws of wss.clients) { deaf.add(ws); at.delete(ws); } };
+  return { seen, dead, on(yes) { on = yes; if (!yes) for (const ws of wss.clients) ws.terminate(); } };
 }
 
 async function world() {
@@ -202,6 +206,8 @@ else (async () => {
       w.post.on(true);
       await wait(9000);
       await down.reload();
+      check(s, 'a page that was loaded anew says that it stopped', /It stopped at \d\d:\d\d/.test(await down.words('ask')), await down.words('ask'));
+      await down.shot('12-stopped');
       await down.click('#be-listener');
       check(s, 'a listening phone that starts again connects again', !!(await down.is('l-word', /Quiet/, 20000)));
       const two = await phone(w, s);
@@ -263,6 +269,54 @@ else (async () => {
       await up.close();
       check(s, 'and the alarm may sound as well', !!(await down.is('l-word', /Can.t hear it/, 16000)) && await down.ringing(1000));
       return [down];
+    },
+
+    async dark(w, s) {
+      const { up, down, took } = await pair(w, s);
+      check(s, 'connected', took);
+      await wait(31000);
+      check(s, 'dark', await down.isVisible('#shade'));
+      const stop = await down.locator('#listener .stop').boundingBox();
+      const finger = await down.context().newCDPSession(down);
+      const press = async (ms) => {        // a finger right above "Stop"
+        await finger.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: stop.x + 100, y: stop.y + 20 }] });
+        await wait(ms);
+        await finger.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      };
+      await down.evaluate(() => { window.here = true; });
+      await press(620);
+      await press(40);                     // and an impatient second one
+      await wait(500);
+      const here = () => down.evaluate(() => window.here === true && document.body.dataset.page === 'listener').catch(() => false);
+      check(s, 'a tap in the dark never stops the monitor', await here() && /Quiet/.test(await down.words('l-word')));
+      check(s, 'it only lights up the screen', await down.isHidden('#shade'));
+      await wait(700);
+      await press(40);
+      await wait(700);
+      check(s, 'after that, "Stop" stops', !(await here()) && await down.isVisible('#start') && /Where will/.test(await down.words('ask')), await down.words('ask'));
+      return [up, down];
+    },
+
+    async asleep(w, s) {
+      const { up, down, took } = await pair(w, s);
+      check(s, 'connected', took);
+      await down.evaluate(() => { for (const t = Date.now(); Date.now() - t < 7500;); });      // the whole page stands still
+      check(s, 'after a sleep it says so, and why', !!(await down.is('l-note', /asleep from/, 6000)) && /Quiet/.test(await down.words('l-word')), await down.words('l-note'));
+      return [up, down];
+    },
+
+    async deaf(w, s) {
+      const { up, down, took } = await pair(w, s);
+      check(s, 'connected', took);
+      const link = up.url();
+      w.post.dead();                       // both phones believe that they still have the internet
+      await up.close();
+      await down.is('l-word', /Can.t hear it/, 16000);
+      const again = await phone(w, s, { room: true });
+      await again.goto(link);
+      await again.click('#be-bedroom');
+      check(s, 'a phone whose internet died without a word finds the bedroom again', !!(await down.is('l-word', /Quiet/, 24000)));
+      return [again, down];
     },
 
     async offline(w, s) {

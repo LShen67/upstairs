@@ -1,0 +1,50 @@
+# Chrome on a simulated Android phone is the phone in the bedroom. Only when asked for.
+name: Try it on a Pixel
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  pixel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      IMAGE: system-images;android-35;google_apis_playstore;x86_64
+      ANDROID_AVD_HOME: /home/runner/avd
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund && npm install --no-save --no-audit --no-fund playwright && npx playwright install --with-deps chromium-headless-shell > /dev/null
+      - name: A room with sound
+        run: |
+          sudo apt-get install -y pulseaudio pulseaudio-utils sox > /dev/null
+          pulseaudio --start --exit-idle-time=-1; sleep 2
+          pactl load-module module-null-sink sink_name=room
+          pactl set-default-source room.monitor; pactl set-default-sink room
+          sox -n -r 44100 -c 1 room.wav synth 300 brownnoise vol 0.02
+          sox -n -r 44100 -c 1 sob.wav synth 1.1 sawtooth 420:520 vol 0.5 fade 0.05 1.1 0.1 pad 0 0.5
+          sox sob.wav crying.wav repeat 60
+      - name: Start the phone
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          SDK="$ANDROID_HOME/cmdline-tools/latest/bin"
+          yes | "$SDK/sdkmanager" --licenses > /dev/null || true
+          "$SDK/sdkmanager" platform-tools emulator "$IMAGE" > /dev/null
+          mkdir -p "$ANDROID_AVD_HOME"; echo no | "$SDK/avdmanager" create avd -n phone -k "$IMAGE" -d pixel_7
+          QEMU_AUDIO_DRV=pa nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-boot-anim -no-snapshot -gpu swiftshader_indirect -allow-host-audio > emulator.log 2>&1 &
+          A="$ANDROID_HOME/platform-tools/adb"
+          timeout 240 "$A" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
+          "$A" shell 'pm list packages com.android.chrome; am set-debug-app --persistent com.android.chrome; echo "chrome --disable-fre --no-default-browser-check --no-first-run --enable-remote-debugging" > /data/local/tmp/chrome-command-line; settings put global window_animation_scale 0; settings put global stay_on_while_plugged_in 0'
+          sleep 10
+      - name: Listen
+        run: node tests/pixel.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots
+          path: |
+            shots
+            emulator.log
+          retention-days: 3

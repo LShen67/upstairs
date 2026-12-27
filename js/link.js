@@ -68,8 +68,7 @@ export class Bedroom {
   tell(state) {
     const text = JSON.stringify(state);
     for (const [who, p] of this.peers) {
-      if (p.state.readyState === 'open') p.state.send(text);
-      else if (Date.now() - p.born > PATIENCE + 5000) this.drop(who);
+      if (p.state.readyState === 'open') { try { p.state.send(text); } catch { /* it is closing: the others still have to be told */ } } else if (Date.now() - p.born > PATIENCE + 5000) this.drop(who);
     }
   }
 
@@ -96,6 +95,8 @@ export class Listener {
     this.failed = 0;                       // how often the phones met but could not connect
     this.asked = -1e9;
     this.packets = 0;
+    this.works = false;                    // this connection has worked, so it may recover by itself
+    this.gone = 0;                         // since when the bedroom has been missing
   }
 
   start(line) { this.line = line; this.ask(); }
@@ -125,12 +126,15 @@ export class Listener {
     this.pc = pc;
     this.born = Date.now();
     this.packets = 0;
+    this.works = false;
     pc.ontrack = (e) => { if (this.pc === pc) this.on.sound(e.streams[0] || new MediaStream([e.track])); };
     pc.ondatachannel = (e) => {
       e.channel.onmessage = (m) => {
         if (this.pc !== pc) return;
         this.bedroom = note.from;
         this.failed = 0;
+        this.works = true;
+        this.gone = 0;
         this.on.state(JSON.parse(m.data));
       };
     };
@@ -151,16 +155,20 @@ export class Listener {
   /** While nothing is heard: ask again, but give a connection that is on its way the time it needs. */
   again() {
     const now = Date.now();
-    if (this.pc && this.pc.connectionState !== 'connected' && now - this.born > PATIENCE) { this.failed += 1; this.close(); }
-    const coming = this.pc && this.pc.connectionState !== 'connected';
-    if (!coming && now - this.asked > 5000) this.ask();
+    this.gone ||= now;
+    if (this.pc && !this.works && now - this.born > PATIENCE) { this.failed += 1; this.close(); }
+    const coming = this.pc && !this.works;
+    // Often at first. Later the bedroom phone itself calls when it is back, so there is no need to go on like that all night.
+    if (!coming && now - this.asked > (now - this.gone < 120000 ? 5000 : 20000)) { this.line.nudge(); this.ask(); }
   }
 
   /** -> true when sound has arrived since the last time. */
   async arrived() {
     if (!this.pc) return false;
     let n = 0;
-    (await this.pc.getStats()).forEach((s) => { if (s.type === 'inbound-rtp' && s.kind === 'audio') n += s.packetsReceived || 0; });
+    const all = await this.pc.getStats().catch(() => null);
+    if (!all) return false;
+    all.forEach((s) => { if (s.type === 'inbound-rtp' && s.kind === 'audio') n += s.packetsReceived || 0; });
     const more = n > this.packets;
     this.packets = n;
     return more;

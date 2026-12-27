@@ -5,6 +5,7 @@ export const LOST = 10000;                 // for this long: sound the alarm
 const STEP = 250;                          // the bedroom tells its loudness this often
 const OVER = 12;                           // dB above the usual sound of the room
 const FAINT = -55;                         // dB: anything below this is silence, whatever the room is like
+const NOTHING = -99;                       // dB: not a silent room, but no microphone
 const BUCKET = 30000;                      // one bar of the picture of the last half hour
 export const BARS = 60;
 
@@ -19,6 +20,7 @@ export function loudness(samples) {
 export class Ear {
   constructor() {
     this.floor = null;
+    this.first = [];                       // the first two seconds: what does this room sound like?
     this.recent = [];                      // [time, over the usual?] of the last four seconds
     this.noisy = false;
     this.since = null;                     // when it became quiet or noisy
@@ -27,7 +29,13 @@ export class Ear {
   }
 
   hear(level, now) {
-    if (this.floor === null) { this.floor = Math.min(level, -30); this.since = now; }
+    this.since ??= now;
+    if (level === null || level <= NOTHING) return 0;                            // no microphone: nothing to learn from that
+    if (this.floor === null) {
+      this.first.push(level);
+      if (this.first.length < 8) return 0.1;
+      this.floor = Math.min(-30, this.first.sort((a, b) => a - b)[4]);
+    }
     const above = level - this.floor;
     // Down quickly, up slowly: a fan that starts is usual after a few minutes, half a minute of crying is not.
     if (above < 0) this.floor += above * 0.2;
@@ -48,6 +56,13 @@ export class Ear {
     else this.bars.push([bucket, size]);
     if (this.bars.length > BARS + 2) this.bars.shift();
     return size;
+  }
+
+  /** Nothing was heard for a while. Whether it was quiet then nobody knows, so the count starts again. */
+  gap(now) {
+    this.noisy = false;
+    this.recent = [];
+    this.since = now;
   }
 
   /** The last half hour, oldest first: 0 to 1, or null where the bedroom was not heard. */

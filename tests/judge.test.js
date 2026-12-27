@@ -111,3 +111,28 @@ test('only the same link opens the notes, and they cannot be changed on the way'
   assert.equal(await open(ka.lock, `${text.slice(0, 30)}${text[30] === 'A' ? 'B' : 'A'}${text.slice(31)}`), null);
   assert.equal(await open(ka.lock, 'not a note'), null);
 });
+
+test('next to a fan it is quiet from the start, also when the first readings are not complete yet', () => {
+  for (const first of [[-100], [-100, -72], [-70]]) {
+    const ear = new Ear();
+    first.forEach((l, i) => ear.hear(l, T + i * 250));
+    assert.equal(night(ear, [[120, -45]], T + first.length * 250).out.includes(true), false, `${first}`);
+  }
+});
+
+test('after a call has taken the microphone away, the fan is still not noise', () => {
+  const ear = new Ear();
+  const a = night(ear, [[300, -45]]);
+  for (let i = 0; i < 240; i += 1) ear.hear(-100, a.now + i * 250);
+  assert.equal(night(ear, [[120, -45]], a.now + 60000).out.includes(true), false);
+});
+
+test('quiet is counted only from when the room could be heard again', () => {
+  const ear = new Ear();
+  const a = night(ear, [[600, -65]]);
+  const back = a.now + 300000;
+  ear.gap(back);
+  night(ear, [[60, -65]], back);
+  assert.equal(ear.since, back);
+  assert.equal(ear.noisy, false);
+});
