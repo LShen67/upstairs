@@ -25,6 +25,7 @@ jobs:
           sox -n -r 44100 -c 1 room.wav synth 300 brownnoise vol 0.02
           sox -n -r 44100 -c 1 sob.wav synth 1.1 sawtooth 420:520 vol 0.5 fade 0.05 1.1 0.1 pad 0 0.5
           sox sob.wav crying.wav repeat 60
+          echo "PULSE_SERVER=$(pactl info | sed -n 's/^Server String: //p' | sed 's#^/#unix:/#')" >> "$GITHUB_ENV"; pactl info | grep -E "Server String|Default S"
       - name: Start the phone
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
@@ -33,11 +34,15 @@ jobs:
           yes | "$SDK/sdkmanager" --licenses > /dev/null || true
           "$SDK/sdkmanager" platform-tools emulator "$IMAGE" > /dev/null
           mkdir -p "$ANDROID_AVD_HOME"; echo no | "$SDK/avdmanager" create avd -n phone -k "$IMAGE" -d pixel_7
-          QEMU_AUDIO_DRV=pa nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-boot-anim -no-snapshot -gpu swiftshader_indirect -allow-host-audio > emulator.log 2>&1 &
+          pactl info > /dev/null && echo "the room has sound"
+          QEMU_AUDIO_DRV=pa nohup "$ANDROID_HOME/emulator/emulator" -avd phone -audio pa -no-window -no-boot-anim -no-snapshot -gpu swiftshader_indirect -allow-host-audio > emulator.log 2>&1 &
           A="$ANDROID_HOME/platform-tools/adb"
-          timeout 240 "$A" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
-          "$A" shell 'pm list packages com.android.chrome; am set-debug-app --persistent com.android.chrome; echo "chrome --disable-fre --no-default-browser-check --no-first-run --enable-remote-debugging" > /data/local/tmp/chrome-command-line; settings put global window_animation_scale 0; settings put global stay_on_while_plugged_in 0'
-          sleep 10
+          # Right after it has started, the phone is gone for a moment: ask until it answers.
+          for i in $(seq 1 90); do [ "$("$A" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break; sleep 2; done
+          sleep 15
+          for i in $(seq 1 30); do "$A" shell pm list packages com.android.chrome 2>/dev/null | grep chrome && break; sleep 2; done
+          "$A" shell 'am set-debug-app --persistent com.android.chrome; echo "chrome --disable-fre --no-default-browser-check --no-first-run" > /data/local/tmp/chrome-command-line; settings put global window_animation_scale 0; settings put global stay_on_while_plugged_in 0; dumpsys package com.android.chrome | grep -m1 versionName'
+          grep -E "audio|pa'" emulator.log || true
       - name: Listen
         run: node tests/pixel.mjs
       - uses: actions/upload-artifact@v4

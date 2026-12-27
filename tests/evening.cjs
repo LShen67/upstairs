@@ -53,9 +53,26 @@ async function world() {
   return { post, port: server.address().port, base: `http://127.0.0.1:${server.address().port}/`, end: () => server.close() };
 }
 
+/** Twenty seconds of a bedroom as a sound file: ten of quiet, eight of crying, two of quiet. The browser takes it for its microphone. */
+function recording() {
+  const rate = 48000; const n = rate * 20;
+  const out = Buffer.alloc(44 + n * 2);
+  out.write('RIFF', 0); out.writeUInt32LE(36 + n * 2, 4); out.write('WAVEfmt ', 8); out.writeUInt32LE(16, 16); out.writeUInt16LE(1, 20); out.writeUInt16LE(1, 22);
+  out.writeUInt32LE(rate, 24); out.writeUInt32LE(rate * 2, 28); out.writeUInt16LE(2, 32); out.writeUInt16LE(16, 34); out.write('data', 36); out.writeUInt32LE(n * 2, 40);
+  for (let i = 0; i < n; i += 1) {
+    const at = i / rate;
+    const cry = at >= 10 && at < 18 && (at % 1.6) < 1.1 ? 0.35 * Math.sin(2 * Math.PI * 450 * at) : 0;
+    out.writeInt16LE(Math.round(((Math.random() * 2 - 1) * 0.004 + cry) * 32767), 44 + i * 2);
+  }
+  const file = path.join(require('os').tmpdir(), `bedroom-${process.pid}.wav`);
+  fs.writeFileSync(file, out);
+  return file;
+}
+
 if (require.main !== module) module.exports = { world, wait };
 else (async () => {
-  const browser = await chromium.launch({ args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--autoplay-policy=user-gesture-required'] });
+  const wav = recording();
+  const browser = await chromium.launch({ args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', `--use-file-for-fake-audio-capture=${wav}`, '--autoplay-policy=user-gesture-required'] });
 
   /** A phone. room: its microphone hears a made-up room; window.cry(true) starts the crying, window.dead(true) takes the microphone away. */
   async function phone(w, scene, { room = false, allow = true, look = {} } = {}) {
@@ -325,12 +342,16 @@ else (async () => {
       await down.goto(w.base);
       await down.click('#be-listener');
       check(s, 'without internet it says so', !!(await down.is('l-more', /No internet/, 9000)));
-      const up = await phone(w, s);                         // the browser's own pretend microphone, not mine
+      const up = await phone(w, s);                         // a microphone of the browser, not one made in the page
       await up.goto(down.url());
       await up.click('#be-bedroom');
       await wait(1500);
       w.post.on(true);
       check(s, 'and connects when the internet is there, with a real microphone', !!(await down.is('l-word', /Quiet|Noise/, 25000)), await down.words('l-word'));
+      const said = new Set();
+      let rang = false;
+      for (const t = Date.now(); Date.now() - t < 32000; await wait(300)) { said.add(await down.words('l-word')); rang = rang || await down.ringing(); }
+      check(s, 'a real microphone gives quiet, noise and quiet again, and no false alarm', said.has('Quiet') && said.has('Noise') && said.size === 2 && !rang, [...said].join(', '));
       return [up, down];
     },
   };
@@ -346,6 +367,7 @@ else (async () => {
     w.end();
   }));
   await browser.close();
+  fs.unlinkSync(wav);
   console.log(failed ? `${failed} FAILED` : 'All passed');
   process.exit(failed ? 1 : 0);
 })();
