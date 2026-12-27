@@ -76,12 +76,12 @@ try {
   for (let i = 0; i < 3 && await up.evaluate(() => document.body.dataset.page) !== 'bedroom'; i += 1) { allowed.push(await tapWords('Allow while visiting the site|While using the app|Allow|Allow this time', 8000)); await wait(1500); }
   check('it asks for the microphone and starts', await until(up, 'b-word', /Ready/, 10000), allowed.join(', '));
   await shot('2-bedroom');
-  console.log('seen in the microphone:', await up.evaluate(async () => {
-    const c = new AudioContext(); const s = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true } });
+  for (const filter of [false, true]) console.log('seen in the microphone:', await up.evaluate(async (echoCancellation) => {
+    const c = new AudioContext(); const s = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation, noiseSuppression: false, autoGainControl: true } });
     const a = c.createAnalyser(); a.fftSize = 8192; c.createMediaStreamSource(s).connect(a); const d = new Float32Array(8192); const out = [];
     for (let i = 0; i < 10; i += 1) { await new Promise((r) => setTimeout(r, 300)); a.getFloatTimeDomainData(d); let e = 0; for (const x of d) e += x * x; out.push(Math.round(10 * Math.log10(e / d.length + 1e-10))); }
-    const t = s.getAudioTracks()[0]; const r = `${out.join(' ')} dB, ${t.label}, ${JSON.stringify(t.getSettings())}`; t.stop(); c.close(); return r;
-  }));
+    const t = s.getAudioTracks()[0]; const r = `echo cancelling ${echoCancellation}: ${out.join(' ')} dB, ${t.label}`; t.stop(); c.close(); return r;
+  }, filter));
   await wait(6000);
   check('the microphone gives sound', /Ready/.test(await words(up, 'b-word')), `${await words(up, 'b-word')} / ${await words(up, 'b-more')}`);
 
@@ -114,7 +114,7 @@ try {
   const heard = await words(down, 'l-word');
   check('with the screen off it either still hears crying, or it raises the alarm', /Noise/.test(heard) || /Can.t hear it/.test(heard), `off: ${asleep}, crying: ${heard}, note: ${await words(down, 'l-note')}`);
   crying = false;
-  await sh('input keyevent WAKEUP; wm dismiss-keyguard');
+  await sh('settings put system screen_off_timeout 600000; input keyevent WAKEUP; wm dismiss-keyguard; sleep 1; input swipe 540 1900 540 500 200; sleep 1; am start -n com.android.chrome/com.google.android.apps.chrome.Main');
   check('and when it is on again, all is well', await until(down, 'l-word', /Quiet/, 30000), await words(down, 'l-more'));
   await shot('4-again');
 } catch (err) { check(`it came to a stop: ${err.message.split('\n')[0]}`, false); await shot('9-stopped'); }

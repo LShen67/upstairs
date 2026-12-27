@@ -101,12 +101,15 @@ for (const b of document.querySelectorAll('.stop')) b.addEventListener('click', 
 
 // ---- the phone in the bedroom ----
 async function beBedroom() {
-  const wanted = { audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true } };
+  // The room as it is, without the filters that are made for calls: they take crying for noise. Some phones give nothing at
+  // all that way; for them there is the second way.
+  const ways = [false, true].map((filter) => ({ audio: { echoCancellation: filter, noiseSuppression: false, autoGainControl: true } }));
+  let way = 0;
   stayOn();                                // at once: an iPhone allows it only right after a tap, and the question about the microphone takes time
   const context = new AudioContext();
   let stream;
   try {
-    stream = await navigator.mediaDevices.getUserMedia(wanted);
+    stream = await navigator.mediaDevices.getUserMedia(ways[way]);
   } catch (err) {
     context.close();
     $('problem').hidden = false;
@@ -144,6 +147,7 @@ async function beBedroom() {
   const ear = new Ear();
   let heardAt = Date.now();
   let renewed = 0;
+  let asking = false;
   let had = false;
   setInterval(async () => {
     const now = Date.now();
@@ -153,9 +157,14 @@ async function beBedroom() {
     // A microphone that is taken by a call gives perfect silence. A room never does.
     if (track.readyState === 'live' && !track.muted && context.state === 'running' && level !== null && level > -99) heardAt = now;
     const mic = now - heardAt < 5000;
-    if (!mic && !document.hidden && now - renewed > 5000) {
+    // During a call an iPhone only pauses the microphone and gives it back by itself: then waiting is better.
+    const paused = track.readyState === 'live' && track.muted;
+    if (!mic && !asking && !document.hidden && now - renewed > (paused ? 30000 : 5000)) {
       renewed = now;
-      navigator.mediaDevices.getUserMedia(wanted).then((again) => { track.stop(); use(again); room.use(track); }).catch(() => {});
+      asking = true;
+      way = 1 - way;
+      track.stop();                        // let go of it first, or the browser gives the same silent one again
+      navigator.mediaDevices.getUserMedia(ways[way]).then((again) => { use(again); room.use(track); }).catch(() => {}).finally(() => { asking = false; });
     }
     room.tell({ level: level === null ? null : Math.round(level * 10) / 10, mic, hidden: document.hidden, battery: battery && { at: battery.level, charging: battery.charging } });
 
@@ -166,11 +175,11 @@ async function beBedroom() {
     const size = ear.hear(level, now);
     meter('b-meter', size);
     const word = !mic ? 'No sound' : n ? 'Listening' : had ? 'Nobody there' : 'Ready';
-    const more = !mic ? 'The microphone is off. Is there a call?' : !n && !line.up() ? 'No internet. The phones need it to find each other.'
+    const more = !mic ? 'The microphone gives nothing. Is there a call, or is the microphone switched off in the settings of the phone?' : !n && !line.up() ? 'No internet. The phones need it to find each other.'
       : n ? `The other phone hears this room.${mayStay ? '' : ` ${SLEEPS}`}` : had ? 'The other phone is gone. It can come back by itself.' : 'Now the other phone:';
     say('b-word', word);
     say('b-more', more);
-    shade(true, word, n ? 'Tap for more' : more, size);
+    shade(true, word, n && mic ? 'Tap for more' : more, size);
   }, 250);
 }
 

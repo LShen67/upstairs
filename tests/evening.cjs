@@ -336,6 +336,29 @@ else (async () => {
       return [again, down];
     },
 
+    async stubborn(w, s) {
+      // This pretend microphone beeps once a second, but gives nothing without echo cancelling: as some phones may do.
+      const own = await chromium.launch({ args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
+      const make = async () => {
+        const p = await (await own.newContext({ viewport: { width: 390, height: 780 }, permissions: ['microphone', 'screen-wake-lock'] })).newPage();
+        await p.addInitScript((port) => { globalThis.RELAYS = [`ws://127.0.0.1:${port}/a`]; }, w.port);
+        return p;
+      };
+      const words = (p, id) => p.evaluate((i) => document.getElementById(i).innerText, id);
+      const up = await make();
+      await up.goto(w.base);
+      await up.click('#be-bedroom');
+      const down = await make();
+      await down.goto(`${up.url()}&room=listener`);
+      await down.click('#be-listener');
+      await wait(9000);
+      const said = new Set();
+      for (const t = Date.now(); Date.now() - t < 20000; await wait(250)) { said.add(await words(down, 'l-word')); said.add(await words(up, 'b-word')); }
+      check(s, 'a microphone that gives nothing one way is tried the other way, before there is an alarm', !said.has('No sound') && !said.has('Can’t hear it') && said.has('Listening'), [...said].join(', '));
+      await own.close();
+      return [];
+    },
+
     async offline(w, s) {
       w.post.on(false);
       const down = await phone(w, s);
