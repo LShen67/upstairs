@@ -268,7 +268,7 @@ async function beListener() {
     if (turns % 2 === 0 && await link.arrived()) sound = Date.now();
 
     if (!ever) {
-      if (beat && sound && playing) { ever = true; ok = now; $('l-invite').replaceChildren(); remember('Turn up the volume of this phone. If you hear a whistle, the two phones are too close together.', 1); } else {
+      if (beat && sound && playing) { ever = true; ok = now; $('l-invite').replaceChildren(); remember('Turn up the volume, and keep this page on the screen: while you use another app there may be no sound and no alarm. If you hear a whistle, the two phones are too close together.', 3); } else {
         const long = now - begun > 15000;
         const blocked = now - beat < 2000 && !playing;                           // the bedroom is there, but this phone wants another tap
         say('l-word', blocked ? 'Found it' : 'Looking for it');

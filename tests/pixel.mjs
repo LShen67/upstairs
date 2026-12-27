@@ -71,25 +71,32 @@ try {
   const feed = microphone();
   feed.unref();
   await up.goto(`http://localhost:${w.port}/`);
-  await up.evaluate((port) => { globalThis.RELAYS = [`ws://localhost:${port}/a`]; }, w.port);
+  // Everything the bedroom phone tells, with the time: [seconds, level, microphone].
+  await up.evaluate((port) => {
+    globalThis.RELAYS = [`ws://localhost:${port}/a`];
+    window.told = [];
+    const J = JSON.stringify;
+    JSON.stringify = (v, ...more) => { if (v && typeof v === 'object' && 'mic' in v) window.told.push([Math.round(performance.now() / 100) / 10, v.level, v.mic]); return J(v, ...more); };
+  }, w.port);
+  /** The levels since the last time, in words. */
+  let from = 0;
+  const levels = async (when) => {
+    const all = await up.evaluate((i) => window.told.slice(i), from);
+    from += all.length;
+    const l = all.map((x) => x[1]).filter((x) => x !== null).sort((a, b) => a - b);
+    console.log(`seen in the microphone, ${when}: ${all.length} signs, lowest ${l[0]}, middle ${l[l.length >> 1]}, highest ${l.at(-1)} dB, without microphone ${all.filter((x) => !x[2]).length}`);
+    return l;
+  };
   await shot('1-start');
   await up.click('#be-bedroom');
   const allowed = [];
   for (let i = 0; i < 3 && await up.evaluate(() => document.body.dataset.page) !== 'bedroom'; i += 1) { allowed.push(await tapWords('Allow while visiting the site|While using the app|Allow|Allow this time', 8000)); await wait(1500); }
   check('it asks for the microphone and starts', await until(up, 'b-word', /Ready/, 10000), allowed.join(', '));
   await shot('2-bedroom');
-  const levels = [];
-  for (const filter of [false, true]) levels.push(await up.evaluate(async (echoCancellation) => {
-    const c = new AudioContext(); const s = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation, noiseSuppression: false, autoGainControl: true } });
-    const a = c.createAnalyser(); a.fftSize = 8192; c.createMediaStreamSource(s).connect(a); const d = new Float32Array(8192); const out = [];
-    for (let i = 0; i < 10; i += 1) { await new Promise((r) => setTimeout(r, 300)); a.getFloatTimeDomainData(d); let e = 0; for (const x of d) e += x * x; out.push(Math.round(10 * Math.log10(e / d.length + 1e-10))); }
-    const t = s.getAudioTracks()[0]; const r = `echo cancelling ${echoCancellation}: ${out.join(' ')} dB, ${t.label}`; t.stop(); c.close(); return r;
-  }, filter));
-  for (const l of levels) console.log('seen in the microphone:', l);
-  // The simulated phone of today passes on no sound at all. Then the only right thing is the alarm.
-  const hears = levels.some((l) => (l.match(/ -[1-9]\d(?= )/g) || []).length > 5);
+  // A simulated microphone may be silent at first. The app has to notice that and ask for it again.
+  check('the microphone gives sound, at once or after it was asked for again', await until(up, 'b-word', /Ready/, 30000), await words(up, 'b-word'));
   await wait(6000);
-  if (hears) check('the microphone gives sound', /Ready/.test(await words(up, 'b-word')), `${await words(up, 'b-word')} / ${await words(up, 'b-more')}`);
+  await levels('before');
 
   const down = await (await browser.newContext({ viewport: { width: 390, height: 780 }, permissions: ['microphone'] })).newPage();
   await down.addInitScript((port) => { globalThis.RELAYS = [`ws://127.0.0.1:${port}/a`]; }, w.port);
@@ -97,19 +104,17 @@ try {
   await down.click('#be-listener');
   check('the other phone hears it', await until(down, 'l-word', /Quiet/, 25000), `${await words(down, 'l-word')} / ${await words(down, 'l-more')}`);
   check('the screen may stay on', !/switch its screen off/.test(await words(up, 'b-more')), await words(up, 'b-more'));
-  if (hears) {
-    await wait(15000);
-    check('a quiet room stays quiet', /Quiet/.test(await words(down, 'l-word')));
-    crying = true;
-    check('crying is noise', await until(down, 'l-word', /Noise/, 12000));
-    crying = false;
-    check('and quiet afterwards', await until(down, 'l-word', /Quiet/, 20000));
-  } else {
-    const t = Date.now();
-    check('a microphone that gives nothing raises the alarm', await until(down, 'l-more', /microphone of the bedroom phone/, 30000), `after ${Math.round((Date.now() - t) / 1000)} s`);
-    await wait(20000);
-    check('and the alarm stays', /Can.t hear it/.test(await words(down, 'l-word')));
-  }
+  await wait(15000);
+  await levels('quiet room');
+  check('a quiet room stays quiet', /Quiet/.test(await words(down, 'l-word')), await words(down, 'l-word'));
+  crying = true;
+  const heard1 = await until(down, 'l-word', /Noise/, 15000);
+  const loud = await levels('crying');
+  // Whether the made-up crying gets into the simulated phone is not up to the app. When it does, it has to be noise.
+  if (loud.at(-1) > -35) check('crying is noise', heard1, await words(down, 'l-word'));
+  else console.log('seen in the microphone: the crying does not get into this simulated phone');
+  crying = false;
+  check('and quiet afterwards', await until(down, 'l-word', /Quiet/, 20000), await words(down, 'l-word'));
 
   await sh('settings put system screen_off_timeout 15000');
   await wait(35000);
@@ -128,8 +133,8 @@ try {
   check('with the screen off it either still hears crying, or it raises the alarm', /Noise/.test(heard) || /Can.t hear it/.test(heard), `off: ${asleep}, crying: ${heard}, note: ${await words(down, 'l-note')}`);
   crying = false;
   await sh('settings put system screen_off_timeout 600000; input keyevent WAKEUP; wm dismiss-keyguard; sleep 1; input swipe 540 1900 540 500 200; sleep 1; am start -n com.android.chrome/com.google.android.apps.chrome.Main');
-  // Connected again: either quiet, or the alarm for the microphone, but no longer "nothing from the bedroom phone".
-  check('and when it is on again, it is connected again', await until(down, hears ? 'l-word' : 'l-more', hears ? /Quiet/ : /microphone of the bedroom phone|^For /, 40000), await words(down, 'l-more'));
+  check('and when it is on again, all is well', await until(down, 'l-word', /Quiet/, 40000), await words(down, 'l-more'));
+  await levels('after the screen was off');
   await shot('4-again');
 } catch (err) { check(`it came to a stop: ${err.message.split('\n')[0]}`, false); await shot('9-stopped'); }
 await browser.close();

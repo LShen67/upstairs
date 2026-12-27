@@ -11,6 +11,7 @@ A baby monitor from two phones, an iPhone and an Android phone or any other pair
 The link holds the key of your pair, so a bookmark of it is all you need the next evening.
 
 - **Blue:** quiet. **Yellow:** noise for more than a moment. **Red and an alarm:** the bedroom can no longer be heard. That comes about ten seconds after the last sign of life, whatever the reason: a flat battery, no Wi-Fi, a call, a closed page.
+- Do not use other apps on the phone that listens: the page may be stopped then, and give no sound and no alarm.
 - After half a minute the screens go nearly black. They stay on, because [an iPhone stops a page when it is locked](https://developer.apple.com/forums/thread/774239).
 
 It is a help for parents who are in the house, not a medical or safety device. Keep the phone and its cable [at least a metre from the bed](https://www.cpsc.gov/s3fs-public/TopTipsSaferSpacesforBabyENNSN161.pdf).
