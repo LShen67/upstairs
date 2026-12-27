@@ -148,6 +148,7 @@ async function beBedroom() {
   let heardAt = Date.now();
   let renewed = 0;
   let asking = false;
+  let row = 0;                             // how many looks in a row there was sound
   let had = false;
   setInterval(async () => {
     const now = Date.now();
@@ -155,7 +156,9 @@ async function beBedroom() {
     listen.getFloatTimeDomainData(samples);
     const level = now < settled ? null : loudness(samples);
     // A microphone that is taken by a call gives perfect silence. A room never does.
-    if (track.readyState === 'live' && !track.muted && context.state === 'running' && level !== null && level > -99) heardAt = now;
+    // It has to last a second: when a dead one is asked for again, it may crackle for a moment.
+    row = track.readyState === 'live' && !track.muted && context.state === 'running' && level !== null && level > -99 ? row + 1 : 0;
+    if (row >= 4) heardAt = now;
     const mic = now - heardAt < 5000;
     // During a call an iPhone only pauses the microphone and gives it back by itself: then waiting is better.
     const paused = track.readyState === 'live' && track.muted;

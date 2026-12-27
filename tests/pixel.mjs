@@ -78,14 +78,18 @@ try {
   for (let i = 0; i < 3 && await up.evaluate(() => document.body.dataset.page) !== 'bedroom'; i += 1) { allowed.push(await tapWords('Allow while visiting the site|While using the app|Allow|Allow this time', 8000)); await wait(1500); }
   check('it asks for the microphone and starts', await until(up, 'b-word', /Ready/, 10000), allowed.join(', '));
   await shot('2-bedroom');
-  for (const filter of [false, true]) console.log('seen in the microphone:', await up.evaluate(async (echoCancellation) => {
+  const levels = [];
+  for (const filter of [false, true]) levels.push(await up.evaluate(async (echoCancellation) => {
     const c = new AudioContext(); const s = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation, noiseSuppression: false, autoGainControl: true } });
     const a = c.createAnalyser(); a.fftSize = 8192; c.createMediaStreamSource(s).connect(a); const d = new Float32Array(8192); const out = [];
     for (let i = 0; i < 10; i += 1) { await new Promise((r) => setTimeout(r, 300)); a.getFloatTimeDomainData(d); let e = 0; for (const x of d) e += x * x; out.push(Math.round(10 * Math.log10(e / d.length + 1e-10))); }
     const t = s.getAudioTracks()[0]; const r = `echo cancelling ${echoCancellation}: ${out.join(' ')} dB, ${t.label}`; t.stop(); c.close(); return r;
   }, filter));
+  for (const l of levels) console.log('seen in the microphone:', l);
+  // The simulated phone of today passes on no sound at all. Then the only right thing is the alarm.
+  const hears = levels.some((l) => (l.match(/ -[1-9]\d(?= )/g) || []).length > 5);
   await wait(6000);
-  check('the microphone gives sound', /Ready/.test(await words(up, 'b-word')), `${await words(up, 'b-word')} / ${await words(up, 'b-more')}`);
+  if (hears) check('the microphone gives sound', /Ready/.test(await words(up, 'b-word')), `${await words(up, 'b-word')} / ${await words(up, 'b-more')}`);
 
   const down = await (await browser.newContext({ viewport: { width: 390, height: 780 }, permissions: ['microphone'] })).newPage();
   await down.addInitScript((port) => { globalThis.RELAYS = [`ws://127.0.0.1:${port}/a`]; }, w.port);
@@ -93,12 +97,19 @@ try {
   await down.click('#be-listener');
   check('the other phone hears it', await until(down, 'l-word', /Quiet/, 25000), `${await words(down, 'l-word')} / ${await words(down, 'l-more')}`);
   check('the screen may stay on', !/switch its screen off/.test(await words(up, 'b-more')), await words(up, 'b-more'));
-  await wait(15000);
-  check('a quiet room stays quiet', /Quiet/.test(await words(down, 'l-word')));
-  crying = true;
-  check('crying is noise', await until(down, 'l-word', /Noise/, 12000));
-  crying = false;
-  check('and quiet afterwards', await until(down, 'l-word', /Quiet/, 20000));
+  if (hears) {
+    await wait(15000);
+    check('a quiet room stays quiet', /Quiet/.test(await words(down, 'l-word')));
+    crying = true;
+    check('crying is noise', await until(down, 'l-word', /Noise/, 12000));
+    crying = false;
+    check('and quiet afterwards', await until(down, 'l-word', /Quiet/, 20000));
+  } else {
+    const t = Date.now();
+    check('a microphone that gives nothing raises the alarm', await until(down, 'l-more', /microphone of the bedroom phone/, 30000), `after ${Math.round((Date.now() - t) / 1000)} s`);
+    await wait(20000);
+    check('and the alarm stays', /Can.t hear it/.test(await words(down, 'l-word')));
+  }
 
   await sh('settings put system screen_off_timeout 15000');
   await wait(35000);
@@ -117,7 +128,8 @@ try {
   check('with the screen off it either still hears crying, or it raises the alarm', /Noise/.test(heard) || /Can.t hear it/.test(heard), `off: ${asleep}, crying: ${heard}, note: ${await words(down, 'l-note')}`);
   crying = false;
   await sh('settings put system screen_off_timeout 600000; input keyevent WAKEUP; wm dismiss-keyguard; sleep 1; input swipe 540 1900 540 500 200; sleep 1; am start -n com.android.chrome/com.google.android.apps.chrome.Main');
-  check('and when it is on again, all is well', await until(down, 'l-word', /Quiet/, 30000), await words(down, 'l-more'));
+  // Connected again: either quiet, or the alarm for the microphone, but no longer "nothing from the bedroom phone".
+  check('and when it is on again, it is connected again', await until(down, hears ? 'l-word' : 'l-more', hears ? /Quiet/ : /microphone of the bedroom phone|^For /, 40000), await words(down, 'l-more'));
   await shot('4-again');
 } catch (err) { check(`it came to a stop: ${err.message.split('\n')[0]}`, false); await shot('9-stopped'); }
 await browser.close();

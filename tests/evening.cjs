@@ -98,7 +98,7 @@ else (async () => {
           const out = c.createMediaStreamDestination();
           const noise = c.createBuffer(1, c.sampleRate * 2, c.sampleRate);
           noise.getChannelData(0).forEach((_, i, d) => { d[i] = Math.random() * 2 - 1; });
-          const n = c.createBufferSource(); n.buffer = noise; n.loop = true; hiss = c.createGain(); hiss.gain.value = gone ? 0 : 0.002; n.connect(hiss).connect(out); n.start();
+          const n = c.createBufferSource(); n.buffer = noise; n.loop = true; hiss = c.createGain(); hiss.gain.value = gone ? 0 : 0.002; if (gone === 'crackle') { hiss.gain.setValueAtTime(0.002, c.currentTime); hiss.gain.setValueAtTime(0, c.currentTime + 1.1); } n.connect(hiss).connect(out); n.start();
           const o = c.createOscillator(); o.type = 'sawtooth'; o.frequency.value = 450; voice = c.createGain(); voice.gain.value = 0; o.connect(voice).connect(out); o.start();
           return out.stream;
         };
@@ -211,6 +211,15 @@ else (async () => {
       check(s, 'a microphone that a call took away raises the alarm too', !!(await down.is('l-more', /microphone of the bedroom phone/, 22000)) && await down.ringing(1000), `after ${((Date.now() - t) / 1000).toFixed(1)} s`);
       await up.evaluate(() => window.dead(false));
       check(s, 'and it goes on when the microphone is back', !!(await down.is('l-word', /Quiet/, 9000)) && !(await down.ringing()));
+      return [up, down];
+    },
+
+    async crackle(w, s) {
+      const { up, down, took } = await pair(w, s);
+      check(s, 'connected', took);
+      await up.evaluate(() => window.dead('crackle'));                             // dead, but every time it is asked for again it crackles for a moment
+      const t = Date.now();
+      check(s, 'a dead microphone that only crackles raises the alarm as well', !!(await down.is('l-more', /microphone of the bedroom phone/, 24000)) && await down.ringing(1000), `after ${((Date.now() - t) / 1000).toFixed(1)} s`);
       return [up, down];
     },
 
