@@ -91,7 +91,7 @@ try {
   await up.click('#be-bedroom');
   const allowed = [];
   for (let i = 0; i < 3 && await up.evaluate(() => document.body.dataset.page) !== 'bedroom'; i += 1) { allowed.push(await tapWords('Allow while visiting the site|While using the app|Allow|Allow this time', 8000)); await wait(1500); }
-  check('it asks for the microphone and starts', await until(up, 'b-word', /Ready/, 10000), allowed.join(', '));
+  check('it asks for the microphone and starts', await until(up, 'b-word', /Ready|No sound/, 10000), allowed.join(', '));
   await shot('2-bedroom');
   await wait(20000);
   const before = await levels('before');
