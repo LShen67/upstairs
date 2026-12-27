@@ -54,6 +54,12 @@ try {
   for (let i = 0; i < 3 && await up.evaluate(() => document.body.dataset.page) !== 'bedroom'; i += 1) { allowed.push(await tapWords('Allow while visiting the site|While using the app|Allow|Allow this time', 8000)); await wait(1500); }
   check('it asks for the microphone and starts', await until(up, 'b-word', /Ready/, 10000), allowed.join(', '));
   await shot('2-bedroom');
+  console.log('seen in the microphone:', await up.evaluate(async () => {
+    const c = new AudioContext(); const s = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true } });
+    const a = c.createAnalyser(); a.fftSize = 8192; c.createMediaStreamSource(s).connect(a); const d = new Float32Array(8192); const out = [];
+    for (let i = 0; i < 10; i += 1) { await new Promise((r) => setTimeout(r, 300)); a.getFloatTimeDomainData(d); let e = 0; for (const x of d) e += x * x; out.push(Math.round(10 * Math.log10(e / d.length + 1e-10))); }
+    const t = s.getAudioTracks()[0]; const r = `${out.join(' ')} dB, ${t.label}, ${JSON.stringify(t.getSettings())}`; t.stop(); c.close(); return r;
+  }));
   await wait(6000);
   check('the microphone gives sound', /Ready/.test(await words(up, 'b-word')), `${await words(up, 'b-word')} / ${await words(up, 'b-more')}`);
 
