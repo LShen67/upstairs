@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#101536">
 <meta name="robots" content="noindex">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; media-src 'self' data: blob: mediastream:; connect-src 'self' wss:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; media-src 'self' data: blob: mediastream:; connect-src 'self' wss: http://192.168.255.254:8080; base-uri 'none'; form-action 'none'">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -41,6 +41,7 @@
   <h2 id="b-word">Listening</h2>
   <p id="b-more"></p>
   <div class="meter" aria-hidden="true"><i id="b-meter"></i></div>
+  <div class="help" id="b-help" hidden></div>
   <div class="invite" id="b-invite"></div>
   <ul class="tips">
     <li>Plug it in, and leave this page open.</li>
@@ -58,6 +59,7 @@
   <p id="l-note" hidden></p>
   <button type="button" id="hush" hidden>Stop the alarm</button>
   <button type="button" id="again" hidden>Listen</button>
+  <div class="help" id="l-help" hidden></div>
   <div class="invite" id="l-invite"></div>
   <div id="trace" hidden>
     <svg id="bars" viewBox="0 0 600 100" preserveAspectRatio="none" role="img" aria-label="Sound in the last half hour"></svg>
@@ -72,6 +74,14 @@
   <p class="how">Point the camera of the other phone at this:</p>
   <div class="qr"></div>
   <button type="button" class="send">Send the link instead</button>
+</template>
+
+<template id="blocked">
+  <button type="button" class="let">Let this phone connect</button>
+  <p class="after" hidden>If the phone asked something, tap Allow, both times. It tries again by itself.</p>
+  <p class="here"></p>
+  <p class="there"></p>
+  <p class="nets"></p>
 </template>
 
 <noscript>This page needs JavaScript.</noscript>

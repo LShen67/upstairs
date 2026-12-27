@@ -4,6 +4,7 @@ import { isKey, meet, newKey, RELAYS } from './meet.js';
 import { Bedroom, Listener } from './link.js';
 import { check, Ear, howLong, LOST, loudness } from './judge.js';
 import { alarm, chime, nothing } from './sounds.js';
+import { askForNetwork, kindOf, mustAsk, sameNetwork, stepsFor } from './way.js';
 import { encodeQR } from './vendor/qr.js';
 
 const $ = (id) => document.getElementById(id);
@@ -47,6 +48,36 @@ function invite(id, room) {
     } catch { /* thought better of it */ }
   });
 }
+
+// ---- the phones find each other, but nothing gets through ----
+const HERE = kindOf(navigator.userAgent, navigator.maxTouchPoints);
+/** Shows what to do, or nothing. other: what the other phone is. again: try once more */
+function help(id, on, { other, mine, theirs, again } = {}) {
+  const box = $(id);
+  box.hidden = !on;
+  if (!on) { box.replaceChildren(); return; }
+  if (!box.childElementCount) {
+    box.append($('blocked').content.cloneNode(true));
+    const button = box.querySelector('.let');
+    button.hidden = HERE !== 'android';
+    button.addEventListener('click', () => {
+      box.querySelector('.after').hidden = false;
+      askForNetwork().then(again);
+    });
+  }
+  const put = (css, title, words) => {
+    const p = box.querySelector(css);
+    p.hidden = !words;
+    if (words && p.dataset.said !== words) { p.dataset.said = words; p.innerHTML = '<b></b><span></span>'; p.firstChild.textContent = title; p.lastChild.textContent = words; }
+  };
+  put('.here', HERE === 'android' ? 'If it asks nothing, on this phone:' : 'On this phone:', stepsFor(HERE));
+  put('.there', 'On the other phone:', stepsFor(other));
+  const at = (net) => (net ? `${net}.x` : 'not told');
+  put('.nets', '', `This phone: ${at(mine)}. The other: ${at(theirs)}.`);
+}
+const blockedWords = (mine, theirs) => (sameNetwork(mine, theirs) === false
+  ? 'The phones are on two different networks. Put both on the same Wi-Fi, and switch off a VPN.'
+  : `${sameNetwork(mine, theirs) ? 'Both phones are on the same Wi-Fi, but one' : 'The phones found each other, but one'} of them does not let its browser reach other devices at home.`);
 
 // ---- the screen stays on: a page stops when the phone goes to sleep ----
 let lock = null;
@@ -139,6 +170,7 @@ async function beBedroom() {
   const line = await meet(key, (note) => room.heard(note), () => {}, globalThis.RELAYS || RELAYS);
   room.start(line);
   // Once a relay is there, tell a phone that is waiting already.
+  if (await mustAsk()) askForNetwork();
   const greet = setInterval(() => { if (line.up()) { room.start(line); clearInterval(greet); } }, 300);
 
   let battery = null;
@@ -179,15 +211,17 @@ async function beBedroom() {
     stillOn();
     const n = room.listeners();
     if (n) { had = true; $('b-invite').replaceChildren(); }
+    const stuck = !n && room.stuck;
+    help('b-help', stuck, { other: stuck && stuck.kind, mine: room.mine, theirs: stuck && stuck.theirs, again() {} });
     if (!n && !had) invite('b-invite', 'listener');
     const size = ear.hear(level, now);
     meter('b-meter', size);
-    const word = !mic ? 'No sound' : n ? 'Listening' : had ? 'Nobody there' : 'Ready';
+    const word = !mic ? 'No sound' : n ? 'Listening' : stuck ? 'Blocked' : had ? 'Nobody there' : 'Ready';
     const more = !mic ? 'The microphone gives nothing. Is there a call, or is the microphone switched off in the settings of the phone?' : !n && !line.up() ? 'No internet. The phones need it to find each other.'
-      : n ? `The other phone hears this room.${mayStay ? '' : ` ${SLEEPS}`}` : had ? 'The other phone is gone. It can come back by itself.' : 'Now the other phone:';
+      : stuck ? blockedWords(room.mine, stuck.theirs) : n ? `The other phone hears this room.${mayStay ? '' : ` ${SLEEPS}`}` : had ? 'The other phone is gone. It can come back by itself.' : 'Now the other phone:';
     say('b-word', word);
     say('b-more', more);
-    shade(true, word, n && mic ? 'Tap for more' : more, size);
+    shade(!stuck, word, n && mic ? 'Tap for more' : more, size);
   }, 250);
 }
 
@@ -253,6 +287,7 @@ async function beListener() {
   });
   const line = await meet(key, (n) => link.heard(n), () => link.repeat(), globalThis.RELAYS || RELAYS);
   link.start(line);
+  if (await mustAsk()) askForNetwork().then(() => { if (!beat) link.ask(); });
 
   // The one sound that must not fail. Twice a second it is looked at whether it really moves on; if it does not for two
   // seconds, the other player takes over, and so on.
@@ -290,14 +325,16 @@ async function beListener() {
     if (turns % 2 === 0 && await link.arrived()) sound = Date.now();
 
     if (!ever) {
-      if (beat && sound && playing) { ever = true; ok = now; $('l-invite').replaceChildren(); remember('Turn up the volume, and keep this page on the screen: while you use another app there may be no sound and no alarm. If you hear a whistle, the two phones are too close together.', 3); } else {
+      if (beat && sound && playing) { ever = true; ok = now; $('l-invite').replaceChildren(); help('l-help', false); remember('Turn up the volume, and keep this page on the screen: while you use another app there may be no sound and no alarm. If you hear a whistle, the two phones are too close together.', 3); } else {
         const long = now - begun > 15000;
         const blocked = now - beat < 2000 && !playing;                           // the bedroom is there, but this phone wants another tap
-        say('l-word', blocked ? 'Found it' : 'Looking for it');
+        const stuck = !blocked && link.failed > 1;
+        help('l-help', stuck, { other: link.kind, mine: link.mine, theirs: link.theirs, again() { if (!beat) link.ask(); } });
+        say('l-word', blocked ? 'Found it' : stuck ? 'Blocked' : 'Looking for it');
         say('l-more', blocked ? 'One more tap, and you hear the bedroom.' : !line.up() && now - begun > 4000 ? 'No internet. The phones need it to find each other.'
-          : link.failed > 1 ? 'The phones found each other, but the Wi-Fi keeps them apart. Put both on the same Wi-Fi, and not on a guest network.'
+          : stuck ? blockedWords(link.mine, link.theirs)
             : long ? 'Is this page open on the bedroom phone too, and did you tap the bedroom there?' : 'Open this page on the bedroom phone as well.');
-        if (blocked) $('l-invite').replaceChildren();
+        if (blocked || stuck) $('l-invite').replaceChildren();
         else link.again();
         return;
       }

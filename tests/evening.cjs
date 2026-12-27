@@ -402,6 +402,40 @@ else (async () => {
       return [];
     },
 
+    async walled(w, s) {
+      // A Pixel with Android 17 listens to an iPhone with Chrome. They find each other, but nothing gets through until Chrome may reach devices at home.
+      const wall = (p) => p.addInitScript(() => {
+        const set = RTCPeerConnection.prototype.setRemoteDescription;
+        RTCPeerConnection.prototype.setRemoteDescription = function (d) { return set.call(this, window.gate ? d : { type: d.type, sdp: d.sdp.replace(/a=candidate:.*\r\n/g, '') }); };
+        window.wanted = [];
+        const get = window.fetch;
+        window.fetch = (u, o) => { if (!String(u).startsWith('http://192.168.')) return get(u, o); window.wanted.push(o); return new Promise((done, no) => { setTimeout(() => no(new TypeError('nobody there')), 800); }); };
+        navigator.permissions.query = async ({ name }) => { if (!/local-network/.test(name)) throw new TypeError(name); return { state: 'prompt' }; };
+      });
+      const up = await phone(w, s, { room: true, look: { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/159.0.0.0 Mobile/15E148 Safari/604.1' } });
+      await wall(up);
+      await up.goto(w.base);
+      await up.click('#be-bedroom');
+      const down = await phone(w, s, { look: { userAgent: 'Mozilla/5.0 (Linux; Android 17; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36' } });
+      await wall(down);
+      await down.goto(`${up.url()}&room=listener`);
+      await down.click('#be-listener');
+      await wait(1500);
+      const asked = () => down.evaluate(() => window.wanted.filter((o) => o.targetAddressSpace === 'local').length);
+      check(s, 'on Android 17 it asks for the way to devices at home at once', (await asked()) === 1, await asked());
+      check(s, 'a phone that keeps silent is called by its name, not the Wi-Fi', !!(await down.is('l-word', /Blocked/, 45000)) && /same Wi-Fi|found each other/.test(await down.words('l-more')) && !/different/.test(await down.words('l-more')), await down.words('l-more'));
+      const help = await down.words('l-help');
+      check(s, 'with a button, and what to do on both phones', /Let this phone connect/.test(help) && /Nearby devices/.test(help) && /Local Network: switch this browser on/.test(help), help);
+      await down.shot('13-blocked');
+      check(s, 'the bedroom phone says it too', !!(await up.is('b-word', /Blocked/, 9000)) && /Local Network/.test(await up.words('b-help')) && !(await up.isVisible('#b-help .let')), await up.words('b-help'));
+      await up.shot('14-blocked-bedroom');
+      await up.evaluate(() => { window.gate = true; });
+      await down.evaluate(() => { window.gate = true; });
+      await down.click('#l-help .let');
+      check(s, 'the button asks again, and then it connects', (await asked()) === 2 && !!(await down.is('l-word', /Quiet/, 30000)) && await down.isHidden('#l-help') && !!(await up.is('b-word', /^Listening$/)) && await up.isHidden('#b-help'));
+      return [up, down];
+    },
+
     async offline(w, s) {
       w.post.on(false);
       const down = await phone(w, s);

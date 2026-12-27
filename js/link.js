@@ -1,7 +1,11 @@
 // The connection between the phones. The bedroom sends its sound and, four times a second, a sign of life.
 // The sound is encrypted and goes straight from phone to phone, over your own Wi-Fi.
 
-const CONFIG = { iceServers: [] };         // no helpers outside: the phones have to be on the same network
+import { kindOf, networkOf } from './way.js';
+
+// First without any help from outside. When that fails, both phones also ask a public server for their address as the
+// internet sees it (STUN: it learns nothing else, and no sound goes there). Some routers let them meet that way.
+const CONFIG = (wide) => ({ iceServers: wide ? [{ urls: 'stun:stun.cloudflare.com:3478' }] : [] });
 const PATIENCE = 12000;                    // a connection that takes longer than this is not going to work
 
 const name = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join('');
@@ -25,6 +29,8 @@ export class Bedroom {
     this.track = track;
     this.changed = changed;
     this.peers = new Map();                // phone -> { pc, state, born, turn }
+    this.stuck = null;                     // the other phone finds this one but nothing gets through: { kind, theirs }
+    this.mine = null;                      // the home network of this phone
   }
 
   start(line) {
@@ -42,11 +48,12 @@ export class Bedroom {
     }
   }
 
-  async offer({ from, turn }) {
+  async offer({ from, turn, failed = 0, kind = null, net = null }) {
     if (this.peers.get(from)?.turn === turn) return;
+    this.stuck = failed > 1 ? { kind, theirs: net } : null;
     this.drop(from);
     if (this.peers.size >= 4) this.drop(this.peers.keys().next().value);
-    const pc = new RTCPeerConnection(CONFIG);
+    const pc = new RTCPeerConnection(CONFIG(failed > 0));
     const peer = { pc, turn, born: Date.now(), state: pc.createDataChannel('state', { ordered: false, maxRetransmits: 0 }) };
     this.peers.set(from, peer);
     peer.sender = pc.addTransceiver(this.track, { direction: 'sendonly' }).sender;
@@ -56,7 +63,8 @@ export class Bedroom {
     };
     await pc.setLocalDescription(await pc.createOffer());
     const sdp = await described(pc);
-    if (this.peers.get(from) === peer) this.line.note({ is: 'offer', from: this.me, to: from, turn, sdp });
+    this.mine = networkOf(sdp) || this.mine;
+    if (this.peers.get(from) === peer) this.line.note({ is: 'offer', from: this.me, to: from, turn, sdp, kind: kindOf(navigator.userAgent, navigator.maxTouchPoints) });
   }
 
   /** The microphone was lost and is back: the same connections go on with the new one. */
@@ -97,6 +105,9 @@ export class Listener {
     this.packets = 0;
     this.works = false;                    // this connection has worked, so it may recover by itself
     this.gone = 0;                         // since when the bedroom has been missing
+    this.mine = null;                      // the home networks of both phones, as far as the browsers tell
+    this.theirs = null;
+    this.kind = null;                      // what the bedroom phone is
   }
 
   start(line) { this.line = line; this.ask(); }
@@ -110,7 +121,7 @@ export class Listener {
 
   /** The same question once more, for a relay that has only just come up. The bedroom answers it once. */
   repeat() {
-    if (this.line && this.turn) this.line.note({ is: 'hello', from: this.me, turn: this.turn });
+    if (this.line && this.turn) this.line.note({ is: 'hello', from: this.me, turn: this.turn, failed: this.failed, net: this.mine, kind: kindOf(navigator.userAgent, navigator.maxTouchPoints) });
   }
 
   async heard(note) {
@@ -121,8 +132,10 @@ export class Listener {
   async answer(note) {
     this.turn = null;                      // one connection for one question
     this.met = true;
+    this.kind = note.kind || null;
+    this.theirs = networkOf(note.sdp);
     this.close();
-    const pc = new RTCPeerConnection(CONFIG);
+    const pc = new RTCPeerConnection(CONFIG(this.failed > 0));
     this.pc = pc;
     this.born = Date.now();
     this.packets = 0;
@@ -148,6 +161,7 @@ export class Listener {
       await pc.setRemoteDescription({ type: 'offer', sdp: note.sdp });
       await pc.setLocalDescription(await pc.createAnswer());
       const sdp = await described(pc);
+      this.mine = networkOf(sdp) || this.mine;
       if (this.pc === pc) this.line.note({ is: 'answer', from: this.me, to: note.from, turn: note.turn, sdp });
     } catch { if (this.pc === pc) this.close(); }
   }
