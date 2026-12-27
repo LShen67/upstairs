@@ -24,6 +24,8 @@ jobs:
           yes | "$SDK/sdkmanager" --licenses > /dev/null || true
           "$SDK/sdkmanager" platform-tools emulator "$IMAGE" > /dev/null
           mkdir -p "$ANDROID_AVD_HOME"; echo no | "$SDK/avdmanager" create avd -n phone -k "$IMAGE" -d pixel_7
+          # The key with which this computer may talk to the phone has to be there before the phone starts.
+          mkdir -p ~/.android; [ -f ~/.android/adbkey ] || "$ANDROID_HOME/platform-tools/adb" keygen ~/.android/adbkey; "$ANDROID_HOME/platform-tools/adb" start-server
           nohup "$ANDROID_HOME/emulator/emulator" -avd phone -grpc 8554 -no-window -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &
           A="$ANDROID_HOME/platform-tools/adb"
           # Right after it has started, the phone is gone for a moment: ask until it answers.
