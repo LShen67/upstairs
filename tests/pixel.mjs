@@ -60,6 +60,7 @@ try {
     await run(ADB, ['forward', 'tcp:9222', 'localabstract:chrome_devtools_remote']);
     try { chrome = await chromium.connectOverCDP('http://127.0.0.1:9222', { timeout: 15000 }); } catch (err) { if (i === 12) throw err; if (i % 4 === 0) await sh('am start -n com.android.chrome/com.google.android.apps.chrome.Main -a android.intent.action.VIEW -d about:blank'); }
   }
+  await tapWords('No thanks', 6000);       // Chrome's own question about notifications
   console.log('Chrome', chrome.version());
   const up = chrome.contexts()[0].pages()[0] || await chrome.contexts()[0].newPage();
   up.on('pageerror', (e) => check(`an error in the page: ${e.message}`, false));
