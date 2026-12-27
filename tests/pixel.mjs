@@ -31,7 +31,9 @@ function microphone() {
   const grpc = require('@grpc/grpc-js');
   const proto = require('@grpc/proto-loader').loadSync(`${process.env.ANDROID_HOME}/emulator/lib/emulator_controller.proto`, { includeDirs: [`${process.env.ANDROID_HOME}/emulator/lib`] });
   const { EmulatorController } = grpc.loadPackageDefinition(proto).android.emulation.control;
-  const call = new EmulatorController('127.0.0.1:8554', grpc.credentials.createInsecure()).injectAudio((err) => { if (err && err.code !== 1) console.log('seen in the microphone feed:', err.message); });
+  const phone = new EmulatorController('127.0.0.1:8554', grpc.credentials.createInsecure());
+  phone.setMicrophoneState({ realAudioEnabled: true }, (err) => console.log('seen in the microphone feed: switched on', err ? err.message : ''));   // without this the phone hears nothing
+  const call = phone.injectAudio((err) => { if (err && err.code !== 1) console.log('seen in the microphone feed:', err.message); });
   call.on('error', () => {});
   const rate = 44100;
   let i = 0;
