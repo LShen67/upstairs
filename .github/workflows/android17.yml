@@ -1,0 +1,45 @@
+# The live page on a simulated Android 17 phone, which asks before a browser may reach devices at home. Only when asked for.
+name: Try it on Android 17
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  android17:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      IMAGE: system-images;android-37.1;google_apis_playstore_ps16k;x86_64
+      ANDROID_AVD_HOME: /home/runner/avd
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund && npm install --no-save --no-audit --no-fund playwright && npx playwright install --with-deps chromium-headless-shell > /dev/null
+      - name: Start the phone
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          SDK="$ANDROID_HOME/cmdline-tools/latest/bin"
+          yes | "$SDK/sdkmanager" --licenses > /dev/null || true
+          "$SDK/sdkmanager" platform-tools emulator "$IMAGE" > /dev/null
+          mkdir -p "$ANDROID_AVD_HOME"; echo no | "$SDK/avdmanager" create avd -n phone -k "$IMAGE" -d pixel_7
+          # The key with which this computer may talk to the phone has to be there before the phone starts.
+          mkdir -p ~/.android; [ -f ~/.android/adbkey ] || "$ANDROID_HOME/platform-tools/adb" keygen ~/.android/adbkey; "$ANDROID_HOME/platform-tools/adb" start-server
+          nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &
+          A="$ANDROID_HOME/platform-tools/adb"
+          # Right after it has started, the phone is gone for a moment: ask until it answers.
+          for i in $(seq 1 90); do [ "$("$A" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break; sleep 2; done
+          sleep 15
+          for i in $(seq 1 30); do "$A" shell pm list packages com.android.chrome 2>/dev/null | grep chrome && break; sleep 2; done
+          "$A" shell 'am set-debug-app --persistent com.android.chrome; echo "chrome --disable-fre --no-default-browser-check --no-first-run" > /data/local/tmp/chrome-command-line; settings put global window_animation_scale 0; settings put global stay_on_while_plugged_in 0; dumpsys package com.android.chrome | grep -m1 versionName'
+      - name: Listen
+        run: PAGE=https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/ node tests/android17.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots
+          path: |
+            shots
+            emulator.log
+          retention-days: 3
