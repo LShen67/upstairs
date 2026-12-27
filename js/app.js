@@ -149,6 +149,7 @@ async function beBedroom() {
   let renewed = 0;
   let asking = false;
   let row = 0;                             // how many looks in a row there was sound
+  let fails = 0;                           // how often it had to be asked for again lately
   let had = false;
   setInterval(async () => {
     const now = Date.now();
@@ -156,16 +157,19 @@ async function beBedroom() {
     listen.getFloatTimeDomainData(samples);
     const level = now < settled ? null : loudness(samples);
     // A microphone that is taken by a call gives perfect silence. A room never does.
-    // It has to last a second: when a dead one is asked for again, it may crackle for a moment.
+    // It has to last a second: when a dead one is asked for again, it may crackle for a moment. And one that fails again and
+    // again has to give sound for ten seconds before it is trusted, or it would flicker and the alarm would never come.
     row = track.readyState === 'live' && !track.muted && context.state === 'running' && level !== null && level > -99 ? row + 1 : 0;
-    if (row >= 4) heardAt = now;
+    if (row >= (fails > 1 ? 40 : 4)) heardAt = now;
+    if (row >= 240) fails = 0;             // a minute without a gap: all is forgiven
     const mic = now - heardAt < 5000;
     // During a call an iPhone only pauses the microphone and gives it back by itself: then waiting is better.
     const paused = track.readyState === 'live' && track.muted;
-    if (!mic && !asking && !document.hidden && now - renewed > (paused ? 30000 : 5000)) {
+    if (!mic && !row && !asking && !document.hidden && now - renewed > (paused ? 30000 : 5000)) {
       renewed = now;
       asking = true;
       way = 1 - way;
+      fails += 1;
       track.stop();                        // let go of it first, or the browser gives the same silent one again
       navigator.mediaDevices.getUserMedia(ways[way]).then((again) => { use(again); room.use(track); }).catch(() => {}).finally(() => { asking = false; });
     }
