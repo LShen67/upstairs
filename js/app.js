@@ -261,7 +261,7 @@ async function beListener() {
         const blocked = now - beat < 2000 && !playing;                           // the bedroom is there, but this phone wants another tap
         say('l-word', blocked ? 'Found it' : 'Looking for it');
         say('l-more', blocked ? 'One more tap, and you hear the bedroom.' : !line.up() && now - begun > 4000 ? 'No internet. The phones need it to find each other.'
-          : link.failed ? 'The phones found each other, but the Wi-Fi keeps them apart. Put both on the same Wi-Fi, and not on a guest network.'
+          : link.failed > 1 ? 'The phones found each other, but the Wi-Fi keeps them apart. Put both on the same Wi-Fi, and not on a guest network.'
             : long ? 'Is this page open on the bedroom phone too, and did you tap the bedroom there?' : 'Open this page on the bedroom phone as well.');
         if (blocked) $('l-invite').replaceChildren();
         else link.again();

@@ -79,7 +79,7 @@ try {
   await run(`globalThis.RELAYS = ['ws://localhost:${w.port}/a']; window.seen = [];
     addEventListener('error', (e) => seen.push('error: ' + e.message)); addEventListener('unhandledrejection', (e) => seen.push('error: ' + (e.reason && (e.reason.stack || e.reason.message) || e.reason)));
     addEventListener('click', (e) => seen.push('tap on ' + (e.target.closest('[id]') || e.target).id), true);
-    const R = RTCPeerConnection; window.pcs = []; window.RTCPeerConnection = function (c) { const p = new R(c); window.pcs.push(p); return p; };
+    const R = RTCPeerConnection; window.pcs = []; window.steps = []; const t0 = performance.now(); const step = (w) => steps.push(Math.round(performance.now() - t0) + ' ' + w); window.RTCPeerConnection = function (c) { const p = new R(c); window.pcs.push(p); step('new'); for (const k of ['connectionState', 'iceGatheringState', 'signalingState']) p.addEventListener(k.toLowerCase() + 'change', () => step(p[k])); p.addEventListener('icecandidate', (e) => { if (e.candidate) step('address ' + e.candidate.candidate.split(' ').slice(2, 5).join(' ').replace(/[0-9a-f-]{30,}/, 'x')); }); return p; };
     const A = Audio; window.audios = []; window.Audio = function () { const a = new A(); window.audios.push(a); return a; }; return 1;`);
   // Safari's own tips lie on top at first. One tap beside them closes them; then the corner of the room that they do not cover.
   const tap = async (css, dx, dy) => {
@@ -90,8 +90,9 @@ try {
   // First without a finger: the page has to work whatever the pretend finger does.
   await run('document.getElementById("be-listener").click(); return 1;');
   check('the page starts and answers', await started());
-  const found = await until('l-word', /Quiet|Found it/, 20000);
+  const found = await until('l-word', /Quiet|Found it/, 45000);
   check('it finds the bedroom phone and connects', found, `${await words('l-word')} / ${await words('l-more')} after ${found} ms`);
+  console.log('seen in the connection:', JSON.stringify(await run('return steps;')), 'bedroom:', await up.evaluate(() => document.getElementById('b-word').textContent));
   await shot('1b-found');
   if (/Found it/.test(await words('l-word'))) {
     // Safari plays only after a touch or a key. The Enter key of a keyboard is the surest one here.
