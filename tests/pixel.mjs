@@ -49,7 +49,7 @@ try {
   await up.goto(`http://localhost:${w.port}/`);
   await up.evaluate((port) => { globalThis.RELAYS = [`ws://localhost:${port}/a`]; }, w.port);
   await shot('1-start');
-  await up.tap('#be-bedroom');
+  await up.click('#be-bedroom');
   const allowed = [];
   for (let i = 0; i < 3 && await up.evaluate(() => document.body.dataset.page) !== 'bedroom'; i += 1) { allowed.push(await tapWords('Allow while visiting the site|While using the app|Allow|Allow this time', 8000)); await wait(1500); }
   check('it asks for the microphone and starts', await until(up, 'b-word', /Ready/, 10000), allowed.join(', '));
