@@ -113,13 +113,13 @@ try {
   check('the silent switch is overruled', (await run('return navigator.audioSession ? navigator.audioSession.type : "none";')) === 'playback');
   await shot('2-quiet');
   await up.evaluate(() => window.cry(true));
-  check('crying is noise', await until('l-word', /Noise/, 8000));
+  check('crying is noise', await until('l-word', /Noise/, 25000));
   await wait(2500);
   const c = await energy();
   check('and it is loud', c[0] > b[0] * 3, `${b[0]} -> ${c[0]}`);
   await shot('3-noise');
   await up.evaluate(() => window.cry(false));
-  check('quiet again', await until('l-word', /Quiet/, 10000));
+  check('quiet again', await until('l-word', /Quiet/, 30000));
   // On a slow Mac every question to the page takes seconds, so the page itself takes the time.
   await run('const J = JSON.parse; JSON.parse = (x) => { const v = J(x); if (v && "mic" in v) window.lastSign = performance.now(); return v; }; new MutationObserver(() => { if (document.body.dataset.state === "lost") window.lostAt ??= performance.now(); }).observe(document.body, { attributes: true }); return 1;');
   const link = up.url();

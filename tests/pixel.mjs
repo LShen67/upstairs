@@ -147,7 +147,13 @@ try {
   check('and when it is on again, it is connected again', await until(down, hears ? 'l-word' : 'l-more', hears ? /Quiet/ : /microphone of the bedroom phone/, 40000), await words(down, 'l-more'));
   await levels('after the screen was off');
   await shot('4-again');
-} catch (err) { check(`it came to a stop: ${err.message.split('\n')[0]}`, false); await shot('9-stopped'); }
+} catch (err) {
+  check(`it came to a stop: ${err.message.split('\n')[0]}`, false);
+  await shot('9-stopped');
+  const log = (await sh('logcat -d -v time -b main,system,crash | grep -iE "chrome|audioserver|lowmemorykiller|lmkd" | grep -iE "died|killing|fatal|crash|signal|abort|has died|kill " | tail -14')).split('\n');
+  for (const l of log) console.log('seen in the phone:', l.slice(0, 220));
+  console.log('seen in the phone: memory', (await sh('cat /proc/meminfo | head -3')).replace(/\s+/g, ' '), '| Chrome', await sh('pidof com.android.chrome'));
+}
 await browser.close();
 w.end();
 console.log(failed ? `${failed} FAILED` : 'All passed');

@@ -163,9 +163,10 @@ async function beBedroom() {
     if (row >= (fails > 1 ? 40 : 4)) heardAt = now;
     if (row >= 240) fails = 0;             // a minute without a gap: all is forgiven
     const mic = now - heardAt < 5000;
-    // During a call an iPhone only pauses the microphone and gives it back by itself: then waiting is better.
+    // During a call an iPhone only pauses the microphone and gives it back by itself: then waiting is better. Elsewhere it is
+    // asked for again, at first every five seconds, later every thirty: during a long call that would be too much.
     const paused = track.readyState === 'live' && track.muted;
-    if (!mic && !row && !asking && !document.hidden && now - renewed > (paused ? 30000 : 5000)) {
+    if (!mic && !row && !asking && !document.hidden && now - renewed > (paused ? 30000 : Math.min(30000, 5000 * 2 ** Math.max(0, fails - 2)))) {
       renewed = now;
       asking = true;
       way = 1 - way;
