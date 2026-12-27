@@ -15,20 +15,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm install --no-audit --no-fund && npm install --no-save --no-audit --no-fund playwright && npx playwright install --with-deps chromium-headless-shell > /dev/null
-      - name: A room with sound
-        run: |
-          sudo apt-get install -y pulseaudio pulseaudio-utils sox libasound2-plugins > /dev/null
-          mkdir -p ~/.config/pulse; echo 'enable-shm = no' > ~/.config/pulse/client.conf
-          printf 'pcm.!default { type pulse }\nctl.!default { type pulse }\n' > ~/.asoundrc
-          pulseaudio --start --exit-idle-time=-1; sleep 2
-          pactl load-module module-null-sink sink_name=room
-          pactl set-default-source room.monitor; pactl set-default-sink room
-          sox -n -r 44100 -c 1 room.wav synth 300 brownnoise vol 0.02
-          sox -n -r 44100 -c 1 sob.wav synth 1.1 sawtooth 420:520 vol 0.5 fade 0.05 1.1 0.1 pad 0 0.5
-          sox sob.wav crying.wav repeat 60
-          pactl load-module module-native-protocol-tcp auth-anonymous=1 listen=127.0.0.1
-          echo "PULSE_SERVER=tcp:127.0.0.1:4713" >> "$GITHUB_ENV"; pactl info | grep -E "Server String|Default S"
+      - run: npm install --no-audit --no-fund && npm install --no-save --no-audit --no-fund playwright @grpc/grpc-js @grpc/proto-loader && npx playwright install --with-deps chromium-headless-shell > /dev/null
       - name: Start the phone
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
@@ -37,17 +24,13 @@ jobs:
           yes | "$SDK/sdkmanager" --licenses > /dev/null || true
           "$SDK/sdkmanager" platform-tools emulator "$IMAGE" > /dev/null
           mkdir -p "$ANDROID_AVD_HOME"; echo no | "$SDK/avdmanager" create avd -n phone -k "$IMAGE" -d pixel_7
-          pactl info > /dev/null && echo "the room has sound"
-          start() { QEMU_AUDIO_DRV=$1 nohup "$ANDROID_HOME/emulator/emulator" -avd phone -audio $1 -no-window -no-boot-anim -no-snapshot -gpu swiftshader_indirect -allow-host-audio > emulator.log 2>&1 & }
-          start pa; sleep 12
-          if grep -q "Could not init" emulator.log; then echo "the phone does not take the first way to the sound, trying the second"; pkill -f "avd phone" || true; sleep 4; start alsa; sleep 8; grep -i "could not\|alsa" emulator.log || true; fi
+          nohup "$ANDROID_HOME/emulator/emulator" -avd phone -grpc 8554 -no-window -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &
           A="$ANDROID_HOME/platform-tools/adb"
           # Right after it has started, the phone is gone for a moment: ask until it answers.
           for i in $(seq 1 90); do [ "$("$A" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break; sleep 2; done
           sleep 15
           for i in $(seq 1 30); do "$A" shell pm list packages com.android.chrome 2>/dev/null | grep chrome && break; sleep 2; done
           "$A" shell 'am set-debug-app --persistent com.android.chrome; echo "chrome --disable-fre --no-default-browser-check --no-first-run" > /data/local/tmp/chrome-command-line; settings put global window_animation_scale 0; settings put global stay_on_while_plugged_in 0; dumpsys package com.android.chrome | grep -m1 versionName'
-          grep -E "audio|pa'" emulator.log || true
       - name: Listen
         run: node tests/pixel.mjs
       - uses: actions/upload-artifact@v4

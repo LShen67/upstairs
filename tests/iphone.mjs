@@ -120,10 +120,14 @@ try {
   await shot('3-noise');
   await up.evaluate(() => window.cry(false));
   check('quiet again', await until('l-word', /Quiet/, 10000));
+  // On a slow Mac every question to the page takes seconds, so the page itself takes the time.
+  await run('const J = JSON.parse; JSON.parse = (x) => { const v = J(x); if (v && "mic" in v) window.lastSign = performance.now(); return v; }; new MutationObserver(() => { if (document.body.dataset.state === "lost") window.lostAt ??= performance.now(); }).observe(document.body, { attributes: true }); return 1;');
   const link = up.url();
   const t = Date.now();
   await up.goto('about:blank');
-  check('the bedroom phone is gone: alarm', await until('l-word', /Can.t hear it/, 16000), `after ${((Date.now() - t) / 1000).toFixed(1)} s`);
+  check('the bedroom phone is gone: alarm', await until('l-word', /Can.t hear it/, 40000), `seen after ${((Date.now() - t) / 1000).toFixed(1)} s`);
+  const lag = await run('return (window.lostAt - window.lastSign) / 1000;');
+  check('ten seconds after the last sign of life', lag > 8.5 && lag < 12.5, `${lag.toFixed(1)} s on the clock of the page`);
   check('and the iPhone sounds it', await run('return !window.audios[1].paused && window.audios[1].duration > 1.5;'));
   await shot('4-lost');
   await up.goto(link);

@@ -25,11 +25,28 @@ async function tapWords(words, ms = 12000) {
   }
   return null;
 }
-/** The sound in the room of the simulated phone. */
-let player = null;
-function sound(file) {
-  if (player) player.kill();
-  player = file && execFile('paplay', ['--device=room', file]);
+/** What the microphone of the simulated phone hears: a tenth of a second at a time, straight into the phone. */
+let crying = false;
+function microphone() {
+  const grpc = require('@grpc/grpc-js');
+  const proto = require('@grpc/proto-loader').loadSync(`${process.env.ANDROID_HOME}/emulator/lib/emulator_controller.proto`, { includeDirs: [`${process.env.ANDROID_HOME}/emulator/lib`] });
+  const { EmulatorController } = grpc.loadPackageDefinition(proto).android.emulation.control;
+  const call = new EmulatorController('127.0.0.1:8554', grpc.credentials.createInsecure()).injectAudio((err) => { if (err && err.code !== 1) console.log('seen in the microphone feed:', err.message); });
+  call.on('error', () => {});
+  const rate = 44100;
+  let i = 0;
+  let due = Date.now();
+  return setInterval(() => {
+    for (; due <= Date.now(); due += 100) {
+      const b = Buffer.alloc(rate / 10 * 2);
+      for (let k = 0; k < rate / 10; k += 1, i += 1) {
+        const at = i / rate;
+        const cry = crying && (at % 1.6) < 1.1 ? 0.35 * Math.sin(2 * Math.PI * 450 * at) : 0;
+        b.writeInt16LE(Math.round(((Math.random() * 2 - 1) * 0.004 + cry) * 32767), k * 2);
+      }
+      call.write({ format: { samplingRate: rate, channels: 'Mono', format: 'AUD_FMT_S16', mode: 'MODE_REAL_TIME' }, timestamp: String(Date.now() * 1000), audio: b });
+    }
+  }, 50);
 }
 
 const w = await world();
@@ -45,7 +62,8 @@ try {
   up.on('pageerror', (e) => check(`an error in the page: ${e.message}`, false));
   const words = (p, id) => p.evaluate((i) => document.getElementById(i).innerText.replace(/\s+/g, ' ').trim(), id);
   const until = async (p, id, pattern, ms) => { const t = Date.now(); while (Date.now() - t < ms) { if (pattern.test(await words(p, id))) return Date.now() - t || 1; await wait(200); } return 0; };
-  sound('room.wav');
+  const feed = microphone();
+  feed.unref();
   await up.goto(`http://localhost:${w.port}/`);
   await up.evaluate((port) => { globalThis.RELAYS = [`ws://localhost:${port}/a`]; }, w.port);
   await shot('1-start');
@@ -71,9 +89,9 @@ try {
   check('the screen may stay on', !/switch its screen off/.test(await words(up, 'b-more')), await words(up, 'b-more'));
   await wait(15000);
   check('a quiet room stays quiet', /Quiet/.test(await words(down, 'l-word')));
-  sound('crying.wav');
+  crying = true;
   check('crying is noise', await until(down, 'l-word', /Noise/, 12000));
-  sound('room.wav');
+  crying = false;
   check('and quiet afterwards', await until(down, 'l-word', /Quiet/, 20000));
 
   await sh('settings put system screen_off_timeout 15000');
@@ -87,16 +105,15 @@ try {
   await sh('input keyevent SLEEP');
   await wait(25000);
   const asleep = await words(down, 'l-word');
-  sound('crying.wav');
+  crying = true;
   await wait(9000);
-  const crying = await words(down, 'l-word');
-  check('with the screen off it either still hears crying, or it raises the alarm', /Noise/.test(crying) || /Can.t hear it/.test(crying), `off: ${asleep}, crying: ${crying}, note: ${await words(down, 'l-note')}`);
-  sound('room.wav');
+  const heard = await words(down, 'l-word');
+  check('with the screen off it either still hears crying, or it raises the alarm', /Noise/.test(heard) || /Can.t hear it/.test(heard), `off: ${asleep}, crying: ${heard}, note: ${await words(down, 'l-note')}`);
+  crying = false;
   await sh('input keyevent WAKEUP; wm dismiss-keyguard');
   check('and when it is on again, all is well', await until(down, 'l-word', /Quiet/, 30000), await words(down, 'l-more'));
   await shot('4-again');
 } catch (err) { check(`it came to a stop: ${err.message.split('\n')[0]}`, false); await shot('9-stopped'); }
-sound(null);
 await browser.close();
 w.end();
 console.log(failed ? `${failed} FAILED` : 'All passed');
