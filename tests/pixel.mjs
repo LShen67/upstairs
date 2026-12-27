@@ -54,9 +54,12 @@ const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gestur
 try {
   await run(ADB, ['reverse', `tcp:${w.port}`, `tcp:${w.port}`]);
   await sh('am start -n com.android.chrome/com.google.android.apps.chrome.Main -a android.intent.action.VIEW -d about:blank');
-  await wait(8000);
-  await run(ADB, ['forward', 'tcp:9222', 'localabstract:chrome_devtools_remote']);
-  const chrome = await chromium.connectOverCDP('http://127.0.0.1:9222', { timeout: 30000 });
+  let chrome = null;
+  for (let i = 1; !chrome; i += 1) {       // the first start of Chrome on a new phone takes its time
+    await wait(5000);
+    await run(ADB, ['forward', 'tcp:9222', 'localabstract:chrome_devtools_remote']);
+    try { chrome = await chromium.connectOverCDP('http://127.0.0.1:9222', { timeout: 15000 }); } catch (err) { if (i === 12) throw err; if (i % 4 === 0) await sh('am start -n com.android.chrome/com.google.android.apps.chrome.Main -a android.intent.action.VIEW -d about:blank'); }
+  }
   console.log('Chrome', chrome.version());
   const up = chrome.contexts()[0].pages()[0] || await chrome.contexts()[0].newPage();
   up.on('pageerror', (e) => check(`an error in the page: ${e.message}`, false));
