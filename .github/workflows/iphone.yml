@@ -1,11 +1,16 @@
 # Listens with Safari on a simulated iPhone, while a browser on the same Mac plays the bedroom. Only when asked for.
 name: Try it on an iPhone
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      mac:
+        description: "Which Mac, when none of the usual ones is free: macos-15, macos-26, macos-15-intel"
+        default: macos-latest
 permissions:
   contents: read
 jobs:
   iphone:
-    runs-on: macos-latest
+    runs-on: ${{ inputs.mac }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
