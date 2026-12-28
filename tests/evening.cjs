@@ -139,6 +139,35 @@ else (async () => {
   }
 
   const scenes = {
+    async stranger(w, s) {
+      const { up, down } = await pair(w, s);
+      const third = await phone(w, s, { room: true });
+      await third.goto(up.url());
+      await third.click('#be-bedroom');
+      await third.is('b-word', /Ready|Listening/);
+      await wait(6000);
+      check(s, 'another phone that taps "In the bedroom" does not take over', /Listening/.test(await up.words('b-word')) && !/Listening/.test(await third.words('b-word')), `${await up.words('b-word')} / ${await third.words('b-word')}`);
+      await up.evaluate(() => window.cry(true));
+      check(s, 'and the right room is still heard', !!(await down.is('l-word', /Noise/, 8000)));
+      await up.close();
+      check(s, 'when the bedroom phone is gone the other one is heard, and that is said', !!(await down.is('l-note', /another phone took its place/, 25000)), await down.words('l-note'));
+      return [down, third];
+    },
+    async hangs(w, s) {
+      const { down } = await pair(w, s);
+      await wait(6500);
+      await down.evaluate(() => { const a = window.audios[0], at = a.currentTime; Object.defineProperty(a, 'currentTime', { configurable: true, get: () => at }); });
+      check(s, 'a player that stands still is not called quiet for long', !!(await down.is('l-word', /hear it/, 16000)) && /stopped playing/.test(await down.words('l-more')), await down.words('l-more'));
+      check(s, 'and the alarm sounds', await down.ringing(3000));
+      await down.evaluate(() => { delete window.audios[0].currentTime; });
+      check(s, 'it is quiet again once it moves', !!(await down.is('l-word', /Quiet/, 9000)));
+      const other = await phone(w, s);
+      await other.addInitScript(() => { Object.defineProperty(HTMLMediaElement.prototype, 'currentTime', { get: () => 0, set() {} }); });
+      await other.goto(down.url());
+      await other.click('#be-listener');
+      check(s, 'in a browser whose player never says how far it is, there is no false alarm', !!(await other.is('l-word', /Quiet/, 12000)) && !(await other.is('l-word', /hear it/, 15000)));
+      return [down, other];
+    },
     async pairing(w, s) {
       const up = await phone(w, s, { room: true });
       await up.goto(w.base);

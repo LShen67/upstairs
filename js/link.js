@@ -104,6 +104,7 @@ export class Listener {
     this.asked = -1e9;
     this.packets = 0;
     this.works = false;                    // this connection has worked, so it may recover by itself
+    this.told = 0;                         // when the last sign of life came
     this.gone = 0;                         // since when the bedroom has been missing
     this.mine = null;                      // the home networks of both phones, as far as the browsers tell
     this.theirs = null;
@@ -125,8 +126,13 @@ export class Listener {
   }
 
   async heard(note) {
-    if (note.is === 'here' && note.from !== this.bedroom) this.ask();
-    else if (note.is === 'offer' && note.to === this.me && note.turn === this.turn) await this.answer(note);
+    // While the bedroom is heard, another phone that says "I am the bedroom" does not get in between.
+    if (note.is === 'here' && note.from !== this.bedroom && Date.now() - this.told > 2000) this.ask();
+    else if (note.is === 'offer' && note.to === this.me && note.turn === this.turn) {
+      // Two phones may both be "the bedroom". After a short gap the one that was heard before goes first.
+      if (this.bedroom && note.from !== this.bedroom && Date.now() - this.told < 60000) await new Promise((done) => { setTimeout(done, 1500); });
+      if (note.turn === this.turn) await this.answer(note);
+    }
   }
 
   async answer(note) {
@@ -144,7 +150,9 @@ export class Listener {
     pc.ondatachannel = (e) => {
       e.channel.onmessage = (m) => {
         if (this.pc !== pc) return;
+        if (this.bedroom && this.bedroom !== note.from) this.on.other();
         this.bedroom = note.from;
+        this.told = Date.now();
         this.failed = 0;
         this.works = true;
         this.gone = 0;

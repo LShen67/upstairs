@@ -138,3 +138,29 @@ test('quiet is counted only from when the room could be heard again', () => {
   assert.equal(ear.since, back);
   assert.equal(ear.noisy, false);
 });
+
+test('a bedroom page in the background tells its loudness once a second, and crying still counts', () => {
+  const ear = new Ear();
+  let now = 1e6;
+  for (let i = 0; i < 20; i += 1) ear.hear(-60 + (i % 3), now += 1000);
+  let after = 0;
+  for (let i = 1; i <= 8 && !ear.noisy; i += 1) { ear.hear(-20, now += 1000); after = i; }
+  assert.ok(ear.noisy && after <= 3, `after ${after} s`);
+});
+
+test('short loud cries again and again are noise, one of them is not', () => {
+  const run = (cries) => {
+    const ear = new Ear();
+    let now = 1e6;
+    for (let i = 0; i < 40; i += 1) ear.hear(-60 + (i % 3), now += 250);
+    for (let n = 0; n < cries; n += 1) for (let i = 0; i < 20; i += 1) { ear.hear(i < 4 ? -20 : -60 + (i % 3), now += 250); if (ear.noisy) return n + 1; }
+    return 0;
+  };
+  assert.equal(run(1), 0);
+  assert.ok(run(8) >= 3 && run(8) <= 6, String(run(8)));
+});
+
+test('a microphone that is off is said to be off, also when no sound comes any more', () => {
+  assert.equal(check({ now: 1e6, beat: 1e6 - 200, sound: 1e6 - 9000, mic: false, playing: true, ok: 1e6 - 9000 }).why, 'mic');
+  assert.equal(check({ now: 1e6, beat: 1e6 - 9000, sound: 1e6 - 9000, mic: false, playing: true, ok: 1e6 - 9000 }).why, 'silent');
+});

@@ -27,7 +27,8 @@ export class Ear {
   constructor() {
     this.floor = null;
     this.first = [];                       // the first two seconds: what does this room sound like?
-    this.recent = [];                      // [time, over the usual?] of the last four seconds
+    this.recent = [];                      // [time, how long over the usual, how long far over it] of the last half minute
+    this.last = 0;                         // when it last heard a level
     this.noisy = false;
     this.since = null;                     // when it became quiet or noisy
     this.lastOver = -1e9;
@@ -42,15 +43,20 @@ export class Ear {
       if (this.first.length < 8) return 0.1;
       this.floor = Math.min(-30, this.first.sort((a, b) => a - b)[4]);
     }
+    // A page in the background tells its loudness only once a second. Then each one stands for a whole second.
+    const step = Math.min(1000, Math.max(STEP, now - this.last));
+    this.last = now;
     const above = level - this.floor;
     // Down quickly, up slowly: a fan that starts is usual after a few minutes, half a minute of crying is not.
     if (above < 0) this.floor += above * 0.2;
-    else this.floor += Math.min(above, (above < 6 ? 0.3 : 0.05) * (STEP / 1000));
+    else this.floor += Math.min(above, (above < 6 ? 0.3 : 0.05) * (step / 1000));
     const over = level > Math.max(this.floor + OVER, FAINT);
     if (over) this.lastOver = now;
-    this.recent.push([now, over]);
-    while (this.recent[0][0] <= now - 4000) this.recent.shift();
-    const much = this.recent.filter((r) => r[1]).length >= 6;                    // a second and a half out of four: not just a bump
+    this.recent.push([now, over ? step : 0, over && above > 20 ? step : 0]);
+    while (this.recent[0][0] <= now - 30000) this.recent.shift();
+    const loud = (ms, which) => this.recent.reduce((sum, r) => sum + (r[0] > now - ms ? r[which] : 0), 0);
+    // A second and a half out of four: not just a bump. Or short loud cries, again and again: four seconds out of thirty.
+    const much = over && (loud(4000, 1) >= 1500 || loud(30000, 2) >= 4000);
     if (!this.noisy && much) { this.noisy = true; this.since = now; }
     if (this.noisy && now - this.lastOver > 5000) { this.noisy = false; this.since = this.lastOver; }
     // How far the bar goes. The usual sound of the room moves it a little as well: then one sees that it is alive.
@@ -87,8 +93,9 @@ export class Ear {
 export function check({ now, beat, sound, mic, playing, ok }) {
   // ok: the last sign that all was well
   let why = null;
-  if (now - beat > LATE || now - sound > LATE) why = 'silent';
-  else if (!mic) why = 'mic';
+  if (now - beat > LATE) why = 'silent';
+  else if (!mic) why = 'mic';              // before the sound: a microphone that is gone sends none
+  else if (now - sound > LATE) why = 'silent';
   else if (!playing) why = 'player';
   const well = why ? ok : Math.min(now, beat, sound);
   return { ok: well, late: !!why, lost: !!why && now - well >= LOST, why };

@@ -30,7 +30,8 @@ if (suggested === 'listener') $('be-listener').classList.add('last');
 if (asked.get('room')) say('ask', 'Tap the outlined room to start');
 // A phone that is short of memory may load the page anew, and then it no longer listens. That has to be said.
 const cut = Number(memory.get('upstairs-on'));
-if (cut && Date.now() - cut < 12 * 3600000) say('ask', `It stopped at ${clock(cut)}. Tap the outlined room to go on`);
+if (asked.get('k') && !isKey(asked.get('k'))) say('ask', 'This link is not complete. Scan the code again');
+else if (cut && Date.now() - cut < 12 * 3600000) say('ask', `It stopped at ${clock(cut)}. Tap the outlined room to go on`);
 memory.drop('upstairs-on');
 // A second scan while the page is open changes only the part after the #.
 addEventListener('hashchange', () => location.reload());
@@ -198,7 +199,7 @@ async function beBedroom() {
     // During a call an iPhone only pauses the microphone and gives it back by itself: then waiting is better. Elsewhere it is
     // asked for again, at first every five seconds, later every thirty: during a long call that would be too much.
     const paused = track.readyState === 'live' && track.muted;
-    if (!mic && !row && !asking && !document.hidden && now - renewed > (paused ? 30000 : Math.min(30000, 5000 * 2 ** Math.max(0, fails - 2)))) {
+    if (!mic && !row && !asking && !document.hidden && now - (paused ? Math.max(renewed, heardAt) : renewed) > (paused ? 30000 : Math.min(30000, 5000 * 2 ** Math.max(0, fails - 2)))) {
       renewed = now;
       asking = true;
       way = 1 - way;
@@ -206,11 +207,11 @@ async function beBedroom() {
       track.stop();                        // let go of it first, or the browser gives the same silent one again
       navigator.mediaDevices.getUserMedia(ways[way]).then((again) => { use(again); room.use(track); }).catch(() => {}).finally(() => { asking = false; });
     }
-    room.tell({ level: level === null ? null : Math.round(level * 10) / 10, mic, hidden: document.hidden, battery: battery && { at: battery.level, charging: battery.charging } });
+    room.tell({ level: level === null ? null : Math.round(level * 10) / 10, mic, deaf: now - heardAt, hidden: document.hidden, battery: battery && { at: battery.level, charging: battery.charging } });
 
     stillOn();
     const n = room.listeners();
-    if (n) { had = true; $('b-invite').replaceChildren(); }
+    if (n) { had = true; room.stuck = null; $('b-invite').replaceChildren(); }
     const stuck = !n && room.stuck;
     help('b-help', stuck, { other: stuck && stuck.kind, mine: room.mine, theirs: stuck && stuck.theirs, again() {} });
     if (!n && !had) invite('b-invite', 'listener');
@@ -252,12 +253,20 @@ async function beListener() {
   let slept = 0;                           // the phone itself was asleep: since when
   let note = '';
   let noteUntil = 0;
+  let tip = 0;                             // until then the note is only the advice from the start
   let ticked = Date.now();
   let lastNoise = 0;
-  const remember = (words, minutes = 15) => { note = words; noteUntil = Date.now() + minutes * 60000; };
+  let heard = -1;                          // how far the player is, and when it last moved on
+  let movedAt = Date.now();
+  let moves = 0;                           // how often it was seen to move: a browser where it never does is not taken at its word
+  let holes = [];                          // the last minute, twice a second: was there a hole in the sound?
+  let broken = false;                      // too many of them
+  let swapped = 0;                         // when another bedroom phone took over
+  const remember = (words, minutes = 15) => { tip = 0; note = words; noteUntil = Date.now() + minutes * 60000; };
 
   function play() {
     if (!live.srcObject) return;
+    if (live.error || (!live.paused && moves > 10 && Date.now() - movedAt > 3000)) live.srcObject = new MediaStream(live.srcObject.getTracks());     // it hangs: start it anew
     live.play().then(() => { playing = true; $('again').hidden = true; }).catch(() => { playing = false; $('again').hidden = false; });
   }
   live.addEventListener('pause', () => { if (live.srcObject) { playing = false; setTimeout(play, 300); } });
@@ -269,6 +278,7 @@ async function beListener() {
       live.removeAttribute('src');
       live.loop = false;
       live.srcObject = stream;
+      movedAt = Date.now();
       play();
     },
     state(what) {
@@ -284,6 +294,7 @@ async function beListener() {
       if (ear.noisy) lastNoise = now;
     },
     trouble() {},
+    other() { swapped = Date.now(); },
   });
   const line = await meet(key, (n) => link.heard(n), () => link.repeat(), globalThis.RELAYS || RELAYS);
   link.start(line);
@@ -325,7 +336,7 @@ async function beListener() {
     if (turns % 2 === 0 && await link.arrived()) sound = Date.now();
 
     if (!ever) {
-      if (beat && sound && playing) { ever = true; ok = now; $('l-invite').replaceChildren(); help('l-help', false); remember('Turn up the volume, and keep this page on the screen: while you use another app there may be no sound and no alarm. If you hear a whistle, the two phones are too close together.', 3); } else {
+      if (beat && sound && playing) { ever = true; ok = now; $('l-invite').replaceChildren(); help('l-help', false); remember('Turn up the volume, and keep this page on the screen: while you use another app there may be no sound and no alarm. If you hear a whistle, the two phones are too close together.', 3); tip = noteUntil; } else {
         const long = now - begun > 15000;
         const blocked = now - beat < 2000 && !playing;                           // the bedroom is there, but this phone wants another tap
         const stuck = !blocked && link.failed > 1;
@@ -340,7 +351,14 @@ async function beListener() {
       }
     }
 
-    const c = check({ now, beat, sound, mic: last.mic, playing: playing && !live.paused, ok });
+    if (live.currentTime !== heard) { heard = live.currentTime; movedAt = now; moves += 1; }
+    const hangs = moves > 10 && now - movedAt > 3000;
+    const c = check({ now, beat, sound, mic: last.mic, playing: playing && !live.paused && !live.error && !hangs, ok });
+    if (c.why === 'mic' && last.deaf) { c.ok = Math.min(c.ok, beat - last.deaf); c.lost = now - c.ok >= LOST; }
+    // Many short holes are as bad as a long one, but none of them alone would sound the alarm.
+    holes = c.lost ? [] : [...holes, now - Math.min(beat, sound) > 2500].slice(-120);
+    broken = !c.lost && holes.filter(Boolean).length > (broken ? 30 : 50);
+    if (broken) c.lost = true;
     if (c.late && !away) away = c.ok;
     if (!c.late && (away || slept)) {
       const from = slept || away;
@@ -349,8 +367,8 @@ async function beListener() {
       else if (now - from > LOST) remember(clock(from) === clock(now) ? `Nothing was heard for ${Math.round((now - from) / 1000)} seconds at ${clock(now)}.` : `Nothing was heard from ${clock(from)} to ${clock(now)}.`);
       away = 0;
       slept = 0;
-      hushed = false;
     }
+    if (!c.late && !c.lost) hushed = false;
     ok = c.ok;
     if (c.why === 'silent') link.again();
     if (c.why === 'player') play();
@@ -358,7 +376,7 @@ async function beListener() {
     if (c.lost) {
       state('lost', '#c21f2c');
       say('l-word', 'Can’t hear it');
-      say('l-more', c.why === 'mic' ? 'The microphone of the bedroom phone is off. Perhaps it has a call.'
+      say('l-more', broken ? 'The sound keeps breaking off: much of the last minute was not heard. The Wi-Fi may be too weak.' : c.why === 'mic' ? 'The microphone of the bedroom phone is off. Perhaps it has a call.'
         : c.why === 'player' ? 'This phone has stopped playing the sound.'
           : `Nothing from the bedroom phone since ${clock(ok)}. ${line.up() ? 'Go and look.' : 'This phone has no internet either.'}`);
       ring(!hushed);
@@ -376,17 +394,19 @@ async function beListener() {
     const words = [
       weak && `The bedroom phone is at ${Math.round(last.battery.at * 100)}%. Plug it in.`,
       last.hidden && !c.late && 'The page on the bedroom phone is not on its screen, and may stop. Open it there.',
+      swapped && now - swapped < 15 * 60000 && `The bedroom phone was started again at ${clock(swapped)}, or another phone took its place. Was it not you? Go and look.`,
       !c.lost && now < noteUntil && note,
       !mayStay && SLEEPS,
-    ].filter(Boolean).join('\n');
-    $('l-note').hidden = !words;
-    say('l-note', words);
+    ].filter(Boolean);
+    $('l-note').hidden = !words.length;
+    say('l-note', words.join('\n'));
 
     if (turns % 4 === 1) {
       $('trace').hidden = false;
       $('bars').innerHTML = ear.picture(now).map((v, i) => (v === null ? '' : `<rect x="${i * 10 + 1}" width="8" y="${(97 - v * 97).toFixed(1)}" height="${(3 + v * 97).toFixed(1)}"/>`)).join('');
     }
-    shade(!c.late && !ear.noisy, 'Quiet', weak ? words.split('\n')[0] : `For ${howLong(now - ear.since)}`, size);
+    // The dark screen tells everything that is wrong as well, only not the advice from the start.
+    shade(!c.late && !c.lost && !ear.noisy, 'Quiet', words.filter((w) => w !== note || now > tip).join(' ') || `For ${howLong(now - ear.since)}`, size);
   }, 500);
 }
 
