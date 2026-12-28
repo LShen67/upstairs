@@ -56,9 +56,11 @@ export class Ear {
     while (this.recent[0][0] <= now - 30000) this.recent.shift();
     const loud = (ms, which) => this.recent.reduce((sum, r) => sum + (r[0] > now - ms ? r[which] : 0), 0);
     // A second and a half out of four: not just a bump. Or short loud cries, again and again: four seconds out of thirty.
-    const much = over && (loud(4000, 1) >= 1500 || loud(30000, 2) >= 4000);
+    // And never fewer than three looks: once a second, two of them may be one bump.
+    const looks = this.recent.filter((r) => r[1] && r[0] > now - 4000).length;
+    const much = over && ((looks >= 3 && loud(4000, 1) >= 1500) || (above > 20 && loud(30000, 2) >= 4000));
     if (!this.noisy && much) { this.noisy = true; this.since = now; }
-    if (this.noisy && now - this.lastOver > 5000) { this.noisy = false; this.since = this.lastOver; }
+    if (this.noisy && now - this.lastOver > 5000) { this.noisy = false; this.since = this.lastOver; this.recent = []; }
     // How far the bar goes. The usual sound of the room moves it a little as well: then one sees that it is alive.
     const alive = Math.max(0.03, Math.min(0.16, (above + 8) / 50));
     const size = Math.max(alive, Math.min(1, (level - Math.max(this.floor, FAINT - OVER)) / 40));

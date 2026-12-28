@@ -105,6 +105,9 @@ export class Listener {
     this.packets = 0;
     this.works = false;                    // this connection has worked, so it may recover by itself
     this.told = 0;                         // when the last sign of life came
+    this.well = true;                      // and whether that phone had sound from its microphone
+    this.spare = false;                    // another phone said "I am the bedroom" and was not listened to
+    this.played = 0;                       // seconds of sound that the player has taken
     this.gone = 0;                         // since when the bedroom has been missing
     this.mine = null;                      // the home networks of both phones, as far as the browsers tell
     this.theirs = null;
@@ -126,11 +129,11 @@ export class Listener {
   }
 
   async heard(note) {
-    // While the bedroom is heard, another phone that says "I am the bedroom" does not get in between.
-    if (note.is === 'here' && note.from !== this.bedroom && Date.now() - this.told > 2000) this.ask();
+    // While the bedroom is heard, another phone that says "I am the bedroom" does not get in between. It is remembered.
+    if (note.is === 'here' && note.from !== this.bedroom) { if (Date.now() - this.told > 2000 || !this.well) this.ask(); else this.spare = true; }
     else if (note.is === 'offer' && note.to === this.me && note.turn === this.turn) {
-      // Two phones may both be "the bedroom". After a short gap the one that was heard before goes first.
-      if (this.bedroom && note.from !== this.bedroom && Date.now() - this.told < 60000) await new Promise((done) => { setTimeout(done, 1500); });
+      // Two phones may both be "the bedroom". After a short gap the one that was heard before goes first, unless its microphone is dead.
+      if (this.bedroom && (note.from === this.bedroom) !== this.well && Date.now() - this.told < 60000) await new Promise((done) => { setTimeout(done, 1500); });
       if (note.turn === this.turn) await this.answer(note);
     }
   }
@@ -156,7 +159,10 @@ export class Listener {
         this.failed = 0;
         this.works = true;
         this.gone = 0;
-        this.on.state(JSON.parse(m.data));
+        const state = JSON.parse(m.data);
+        this.well = state.mic !== false;
+        if (!this.well && this.spare) { this.spare = false; this.ask(); }
+        this.on.state(state);
       };
     };
     pc.onconnectionstatechange = () => {
@@ -188,9 +194,11 @@ export class Listener {
   async arrived() {
     if (!this.pc) return false;
     let n = 0;
+    let played = 0;
     const all = await this.pc.getStats().catch(() => null);
     if (!all) return false;
-    all.forEach((s) => { if (s.type === 'inbound-rtp' && s.kind === 'audio') n += s.packetsReceived || 0; });
+    all.forEach((s) => { if (s.type === 'inbound-rtp' && s.kind === 'audio') { n += s.packetsReceived || 0; played += s.totalSamplesDuration || 0; } });
+    this.played = played;
     const more = n > this.packets;
     this.packets = n;
     return more;

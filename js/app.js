@@ -21,7 +21,8 @@ const memory = {
 const asked = new URLSearchParams(location.hash.slice(1));
 const key = [asked.get('k'), memory.get('upstairs-key')].find(isKey) || newKey();
 memory.set('upstairs-key', key);
-history.replaceState(null, '', `#k=${key}`);
+const damaged = asked.get('k') && !isKey(asked.get('k'));
+if (!damaged) history.replaceState(null, '', `#k=${key}`);      // a damaged link stays, so that a page loaded anew says it again
 const linkFor = (room) => `${location.origin}${location.pathname}#k=${key}&room=${room}`;
 
 const suggested = asked.get('room') || memory.get('upstairs-room');
@@ -30,7 +31,7 @@ if (suggested === 'listener') $('be-listener').classList.add('last');
 if (asked.get('room')) say('ask', 'Tap the outlined room to start');
 // A phone that is short of memory may load the page anew, and then it no longer listens. That has to be said.
 const cut = Number(memory.get('upstairs-on'));
-if (asked.get('k') && !isKey(asked.get('k'))) say('ask', 'This link is not complete. Scan the code again');
+if (damaged) say('ask', 'This link is not complete. Scan the code again');
 else if (cut && Date.now() - cut < 12 * 3600000) say('ask', `It stopped at ${clock(cut)}. Tap the outlined room to go on`);
 memory.drop('upstairs-on');
 // A second scan while the page is open changes only the part after the #.
@@ -191,9 +192,9 @@ async function beBedroom() {
     const level = now < settled ? null : loudness(samples);
     // A microphone that is taken by a call gives perfect silence. A room never does.
     // It has to last a second: when a dead one is asked for again, it may crackle for a moment. And one that fails again and
-    // again has to give sound for ten seconds before it is trusted, or it would flicker and the alarm would never come.
+    // again has to give sound for eight seconds (less than LOST) before it is trusted, or it would flicker and the alarm would never come.
     row = track.readyState === 'live' && !track.muted && context.state === 'running' && level !== null && level > -99 ? row + 1 : 0;
-    if (row >= (fails > 1 ? 40 : 4)) heardAt = now;
+    if (row >= (fails > 1 ? 32 : 4)) heardAt = now;
     if (row >= 240) fails = 0;             // a minute without a gap: all is forgiven
     const mic = now - heardAt < 5000;
     // During a call an iPhone only pauses the microphone and gives it back by itself: then waiting is better. Elsewhere it is
@@ -256,17 +257,20 @@ async function beListener() {
   let tip = 0;                             // until then the note is only the advice from the start
   let ticked = Date.now();
   let lastNoise = 0;
-  let heard = -1;                          // how far the player is, and when it last moved on
+  let heard = -1;                          // how much sound the player has taken, and when it last took some (its currentTime is only a clock)
   let movedAt = Date.now();
+  let anew = 0;                            // when it was last started anew
   let moves = 0;                           // how often it was seen to move: a browser where it never does is not taken at its word
   let holes = [];                          // the last minute, twice a second: was there a hole in the sound?
   let broken = false;                      // too many of them
+  let gone = false;                        // nothing at all is heard
   let swapped = 0;                         // when another bedroom phone took over
   const remember = (words, minutes = 15) => { tip = 0; note = words; noteUntil = Date.now() + minutes * 60000; };
 
   function play() {
     if (!live.srcObject) return;
-    if (live.error || (!live.paused && moves > 10 && Date.now() - movedAt > 3000)) live.srcObject = new MediaStream(live.srcObject.getTracks());     // it hangs: start it anew
+    const now = Date.now();
+    if ((live.error || (!live.paused && moves > 5 && now - movedAt > 3000)) && now - anew > 4000) { anew = now; live.srcObject = new MediaStream(live.srcObject.getTracks()); }     // it hangs: start it anew, and give it time
     live.play().then(() => { playing = true; $('again').hidden = true; }).catch(() => { playing = false; $('again').hidden = false; });
   }
   live.addEventListener('pause', () => { if (live.srcObject) { playing = false; setTimeout(play, 300); } });
@@ -294,7 +298,11 @@ async function beListener() {
       if (ear.noisy) lastNoise = now;
     },
     trouble() {},
-    other() { swapped = Date.now(); },
+    other() {                              // it may be the wrong room: that must not go by in the dark
+      swapped = touched = Date.now();
+      if (!ringing) { ding.src = sounds.chime; ding.loop = false; ding.play().catch(() => {}); }
+      navigator.vibrate?.([300, 150, 300]);
+    },
   });
   const line = await meet(key, (n) => link.heard(n), () => link.repeat(), globalThis.RELAYS || RELAYS);
   link.start(line);
@@ -351,10 +359,12 @@ async function beListener() {
       }
     }
 
-    if (live.currentTime !== heard) { heard = live.currentTime; movedAt = now; moves += 1; }
-    const hangs = moves > 10 && now - movedAt > 3000;
+    if (link.played !== heard) { heard = link.played; movedAt = now; moves += 1; }
+    const hangs = moves > 5 && now - movedAt > 3000;
     const c = check({ now, beat, sound, mic: last.mic, playing: playing && !live.paused && !live.error && !hangs, ok });
     if (c.why === 'mic' && last.deaf) { c.ok = Math.min(c.ok, beat - last.deaf); c.lost = now - c.ok >= LOST; }
+    if (c.lost && !gone) hushed = false;   // hushed because the sound broke off, and now it is really gone: that is another alarm
+    gone = c.lost;
     // Many short holes are as bad as a long one, but none of them alone would sound the alarm.
     holes = c.lost ? [] : [...holes, now - Math.min(beat, sound) > 2500].slice(-120);
     broken = !c.lost && holes.filter(Boolean).length > (broken ? 30 : 50);
@@ -394,7 +404,7 @@ async function beListener() {
     const words = [
       weak && `The bedroom phone is at ${Math.round(last.battery.at * 100)}%. Plug it in.`,
       last.hidden && !c.late && 'The page on the bedroom phone is not on its screen, and may stop. Open it there.',
-      swapped && now - swapped < 15 * 60000 && `The bedroom phone was started again at ${clock(swapped)}, or another phone took its place. Was it not you? Go and look.`,
+      swapped && `The bedroom phone was started again at ${clock(swapped)}, or another phone took its place. Was it not you? Go and look.`,
       !c.lost && now < noteUntil && note,
       !mayStay && SLEEPS,
     ].filter(Boolean);

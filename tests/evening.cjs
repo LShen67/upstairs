@@ -153,19 +153,48 @@ else (async () => {
       check(s, 'when the bedroom phone is gone the other one is heard, and that is said', !!(await down.is('l-note', /another phone took its place/, 25000)), await down.words('l-note'));
       return [down, third];
     },
+    async breaking(w, s) {                    // takes a minute and a half
+      const { up, down } = await pair(w, s);
+      await wait(3000);
+      // Eight and a half seconds of nothing, two and a half of sound, again and again: no hole alone is long enough for the alarm.
+      await up.evaluate(() => {                 // on every connection: a new one must not bring the sound back in the middle of a hole
+        const real = window.pcs.at(-1).getSenders()[0].track, start = performance.now();
+        setInterval(() => { const hole = (performance.now() - start) % 11000 < 8500; for (const p of window.pcs) for (const s of p.getSenders()) if (p.signalingState !== 'closed' && !!s.track === hole) s.replaceTrack(hole ? null : real).catch(() => {}); }, 100);
+      });
+      check(s, 'sound that keeps breaking off rings in the end', !!(await down.is('l-more', /keeps breaking off/, 80000)) && await down.ringing(3000), await down.words('l-more'));
+      await down.click('#hush');
+      await wait(1200);
+      check(s, 'and can be hushed', !(await down.ringing(4000)));
+      await up.close();
+      const t = Date.now();
+      check(s, 'then the bedroom phone dies: the alarm sounds all the same', await down.ringing(20000), `after ${Math.round((Date.now() - t) / 1000)} s`);
+      return [down];
+    },
+    async replaced(w, s) {
+      const { up, down } = await pair(w, s);
+      await up.evaluate(() => { window.dead(true); });
+      check(s, 'a dead microphone raises the alarm', !!(await down.is('l-more', /microphone of the bedroom phone/, 20000)));
+      const fresh = await phone(w, s, { room: true });
+      await fresh.goto(up.url());
+      await fresh.click('#be-bedroom');
+      check(s, 'another phone in its place is heard at once', !!(await down.is('l-word', /Quiet/, 12000)), await down.words('l-note'));
+      return [up, down, fresh];
+    },
     async hangs(w, s) {
       const { down } = await pair(w, s);
       await wait(6500);
-      await down.evaluate(() => { const a = window.audios[0], at = a.currentTime; Object.defineProperty(a, 'currentTime', { configurable: true, get: () => at }); });
+      await wait(3000);
+      // A player that takes no more sound. Its currentTime is only a clock and goes on (WebKit and Chromium), so the page has to look at what was played.
+      await down.evaluate(() => { const get = RTCPeerConnection.prototype.getStats; window.held = true; RTCPeerConnection.prototype.getStats = async function () { return new Map([...await get.call(this)].map(([k, v]) => [k, v.type === 'inbound-rtp' && window.held ? { ...v, totalSamplesDuration: 7 } : v])); }; });
       check(s, 'a player that stands still is not called quiet for long', !!(await down.is('l-word', /hear it/, 16000)) && /stopped playing/.test(await down.words('l-more')), await down.words('l-more'));
       check(s, 'and the alarm sounds', await down.ringing(3000));
-      await down.evaluate(() => { delete window.audios[0].currentTime; });
-      check(s, 'it is quiet again once it moves', !!(await down.is('l-word', /Quiet/, 9000)));
+      await down.evaluate(() => { window.held = false; });
+      check(s, 'it is quiet again once it plays', !!(await down.is('l-word', /Quiet/, 9000)));
       const other = await phone(w, s);
-      await other.addInitScript(() => { Object.defineProperty(HTMLMediaElement.prototype, 'currentTime', { get: () => 0, set() {} }); });
+      await other.addInitScript(() => { const get = RTCPeerConnection.prototype.getStats; RTCPeerConnection.prototype.getStats = async function () { return new Map([...await get.call(this)].map(([k, v]) => { const { totalSamplesDuration, ...rest } = v; return [k, rest]; })); }; });
       await other.goto(down.url());
       await other.click('#be-listener');
-      check(s, 'in a browser whose player never says how far it is, there is no false alarm', !!(await other.is('l-word', /Quiet/, 12000)) && !(await other.is('l-word', /hear it/, 15000)));
+      check(s, 'in a browser that does not tell how much was played, there is no false alarm', !!(await other.is('l-word', /Quiet/, 12000)) && !(await other.is('l-word', /hear it/, 15000)));
       return [down, other];
     },
     async pairing(w, s) {
